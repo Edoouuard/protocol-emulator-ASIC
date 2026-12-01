@@ -75,7 +75,9 @@ JAL = 3
 JALR = 6
 PCPI = 6             # PinV custom instruction, when it does not wait
 # Shift by k: 4 + k // 4 + k % 4 cycles (k >= 1); 3 cycles for k = 0 compressed, 4 for 32-bit.
-# A register shift amount is unknown statically: worst case k = 31, plus 1 cycle.
+# A shift by a register costs the immediate shift by the same amount plus 1
+# cycle. The amount is rs2 & 31: when the register analysis knows the values
+# rs2 can hold, the largest is used; otherwise the worst case k = 31.
 
 
 def shift_cost(k, compressed):
@@ -134,7 +136,7 @@ class Insn:
             k = int(self.ops[-1], 0)
             cost = shift_cost(k, c)
         elif m in SHIFT_REG:
-            cost = shift_cost(31, False) + 1
+            cost = shift_cost(getattr(self, "shift_max", 31), False) + 1
         elif m in ALU_REG_OPS:
             cost = ALU_REG
         elif m in ALU_IMM_OPS:
@@ -350,7 +352,7 @@ def build_cfg(insns, entry, errors):
             continue
         reach.add(a)
         stack += [t for t, _ in edges[a]]
-    return edges, reach
+    return edges, reach, funcs, calls
 
 
 # ---------------------------------------------------------------------------
@@ -547,7 +549,7 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
         insns[entry] = None
     code_end = text_end(elf)
 
-    edges, reach = build_cfg(insns, entry, errors) if insns.get(entry) else ({}, set())
+    edges, reach, funcs, calls = build_cfg(insns, entry, errors) if insns.get(entry) else ({}, set(), {}, {})
 
     # ---- deadline values, from the code ------------------------------------
     def store_check(i, st):
@@ -576,6 +578,12 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
             if t not in state_in or new.key() != state_in[t].key():
                 state_in[t] = new
                 work.append(t)
+    for a in sorted(reach):                 # shift amounts known from the registers
+        i = insns[a]
+        if i.mnem in SHIFT_REG:
+            v = state_in[a].r[reg(i.ops[2])]
+            if v and v[0] == "C":
+                i.shift_max = max((x & 31 for x in v[1]), key=lambda k: shift_cost(k, False))
     for a in sorted(reach):                 # stores, on the final states
         if insns[a].mnem in STORES:
             store_check(insns[a], state_in[a])
@@ -603,6 +611,68 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
 
     # ---- worst case from each anchor to each deadline ------------------
     anchors = sorted(a for a in reach if insns[a].mnem in ANCHORS)
+
+    # Calls to a function without anchor, deadline or loop are summarised by
+    # the cost of its longest path to a return, and come back to their own
+    # call site. Other calls follow the graph, where a return goes back to
+    # every call site of its function: sound, but a function called twice in
+    # one segment then looks like a loop.
+    summ = {}
+
+    def is_call(i):
+        return i.mnem in ("jal", "c.jal") and link_reg(i)
+
+    def summary(f, active=()):
+        if f in summ:
+            return summ[f]
+        if f in active or f not in funcs or any(
+                insns[b].mnem in ANCHORS or insns[b].mnem in DEADLINE_WAITS for b in funcs[f]):
+            return None
+        memo, onstack = {}, set()
+
+        def path(b):                      # longest cost from b to a return of f
+            if b in memo:
+                return memo[b]
+            if b in onstack or b not in insns or insns[b] is None:
+                raise ValueError
+            onstack.add(b)
+            i = insns[b]
+            nb = b + i.size
+            if i.mnem in ("jalr", "c.jr"):
+                best = i.base_cost()
+            elif is_call(i):
+                g = int(i.ops[-1], 16)
+                sg = summary(g, active + (f,))
+                if sg is None:
+                    raise ValueError
+                best = i.base_cost() + (1 if insns[g].misaligned32 else 0) + sg \
+                    + (1 if nb in insns and insns[nb].misaligned32 else 0) + path(nb)
+            else:
+                best = None
+                for t, extra in edges.get(b, []):
+                    r = path(t)
+                    best = r + extra if best is None or r + extra > best else best
+                best = i.base_cost() + best
+            onstack.discard(b)
+            memo[b] = best
+            return best
+
+        try:
+            summ[f] = path(f)
+        except (ValueError, TypeError, KeyError):
+            summ[f] = None
+        return summ[f]
+
+    def succ(a):
+        i = insns[a]
+        if is_call(i):
+            f = int(i.ops[-1], 16)
+            sf = summary(f)
+            nb = a + i.size
+            if sf is not None and nb in insns:
+                return [(nb, (1 if insns[f].misaligned32 else 0) + sf
+                         + (1 if insns[nb].misaligned32 else 0))]
+        return edges[a]
     preds = defaultdict(set)
     for a in reach:
         for t, _ in edges[a]:
@@ -631,7 +701,7 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
                     raise ValueError(a)
                 onstack.add(a)
                 best = None
-                for t, extra in edges[a]:
+                for t, extra in succ(a):
                     r = longest(t)
                     if r is not None and (best is None or i.base_cost() + extra + r[0] > best[0]):
                         best = (i.base_cost() + extra + r[0], [a] + r[1])

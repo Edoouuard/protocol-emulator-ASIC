@@ -85,7 +85,7 @@ The firmware build runs it on every program: if a deadline can be missed, no bin
 
 What it found on the demos: the SPI demo asked for 48-cycle half periods, but one path through the bit loop takes 77 cycles. SPI is clocked by the master, so the tests still passed, at a slower SCK than requested. The default is now 80.
 
-Validation on the RTL: at the smallest budget the checker proves for each demo, the simulation shows no missed deadline; one cycle less, it shows a miss. Details in `tools/timing/README.md`.
+Validation on the RTL: at the smallest budget the checker proves for each demo, the simulation shows no missed deadline; one cycle less, it shows a miss. On 600 random programs (`tools/timing/fuzz_cost.py`), the processor never took more cycles than predicted, and straight-line code without a register shift is predicted exactly. Details in `tools/timing/README.md`.
 
 Scope and assumptions: the cost model holds for PinV's configuration (single-cycle memory, no interrupts) and is validated on the RTL, not proven; `WAIT_PIN` waits for an input and has no deadline; indirect calls, computed jumps and stack-saved return addresses are refused, which is stricter than needed but sound.
 

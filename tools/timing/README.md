@@ -22,7 +22,7 @@ Each program reads the cycle counter (`TIME`), runs 16 copies of one instruction
 | `jalr`, `c.jr` (return) | 6 |
 | PinV custom instruction (no wait), including `SET_TIMER`, `WAIT_TICK`, `SHIFT_*` | 6 |
 | Shift by k ≥ 1 (immediate) | 4 + k/4 + k mod 4 |
-| Shift by a register | worst case (k = 31) + 1 = 15 |
+| Shift by a register | immediate shift by the same amount + 1; amount = rs2 & 31, taken from the register analysis when it knows it, else 31 (15 cycles) |
 | 32-bit instruction at an address not multiple of 4 | +1 |
 | Taken branch or jump to such an instruction | +1 |
 
@@ -38,3 +38,26 @@ Each program reads the cycle counter (`TIME`), runs 16 copies of one instruction
 | I2C | 54 cycles per quarter period | no deadline missed | missed |
 
 Per deadline, the worst segment the RTL showed equals the checker's prediction (UART: 30, 28 and 44 cycles; SPI and I2C: predicted lateness 29 and 22 cycles at the old settings, measured 29 and 22).
+
+## Differential test on random programs
+
+The demos exercise a small part of the instruction set. `fuzz_cost.py` tests the model on random programs: random register values, then an anchor (`TIME`), then random code (ALU, compressed and 32-bit, shifts by an immediate or a register, loads, stores, forward branches taken or not, jumps, calls to leaf functions, PinV instructions, misaligned code), then a `WAIT_UNTIL` whose deadline is the anchor itself. That wait is always late, so it decides on arrival and returns that time: the program stores the real cycle count of the path it took. The checker analyses the same binary.
+
+```bash
+python3 fuzz_cost.py gen /tmp/fuzz --count 300 --seed 1
+make BENCH_DIR=/tmp/fuzz
+python3 fuzz_cost.py compare /tmp/fuzz      # fails if measured > predicted
+```
+
+Results on the RTL (two seeds, 600 programs):
+
+| | |
+|---|---|
+| Programs where the processor took more cycles than predicted | **0 / 600** |
+| Straight-line programs without a register shift: exact prediction | **100 %** (every one, to the cycle) |
+| Straight-line programs, all (seed 2) | 72 / 100 exact; the 28 others all shift by a register whose amount the checker cannot know (read from memory or a pin), so it assumes the worst |
+| Programs with branches: mean over-estimate | 11.8 cycles (the checker takes the worst path; the program ran one path) |
+
+The first run also found an imprecision in the checker: a leaf function called twice in one segment looked like a loop, because a return went back to every call site. Calls to functions without anchors, deadlines or loops are now summarised by their worst-case cost and return to their own call site. A second imprecision: every register shift was counted at k = 31; the amount now comes from the register analysis when it is known.
+
+CI runs 150 new random programs on every push (`.github/workflows/costmodel.yml`, seed = run number).

@@ -1,0 +1,25 @@
+name: cost model
+
+# Differential test of pinv_check's cost model against the RTL: random
+# programs, a new seed on every run. Fails if the processor ever takes more
+# cycles than the checker predicted.
+on: [push, workflow_dispatch]
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the RISC-V GNU toolchain and Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf iverilog
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install cocotb
+        run: pip install -r test/requirements.txt
+      - name: Generate random programs (seed = run number)
+        run: python3 tools/timing/fuzz_cost.py gen /tmp/fuzz --count 150 --seed ${{ github.run_number }}
+      - name: Run them on the RTL
+        run: cd tools/timing && make BENCH_DIR=/tmp/fuzz
+      - name: Measured cycles never exceed the checker's prediction
+        run: python3 tools/timing/fuzz_cost.py compare /tmp/fuzz

@@ -265,6 +265,24 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 16. Tester le modèle de coût sur des programmes au hasard
+
+**Le maillon faible.** Après l'étape 15, toute la chaîne est prouvée sauf un point : le modèle de coût, c'est-à-dire combien de cycles prend chaque instruction. Il est mesuré sur le RTL, pas démontré. Jusqu'ici, il n'était validé que sur les cinq démos, qui n'utilisent qu'une petite partie des instructions.
+
+**Le test.** Un générateur écrit des programmes au hasard : du code quelconque entre une ancre et une échéance, avec toutes les familles d'instructions, des branchements pris ou non, des appels de fonctions, du code mal aligné. Chaque programme tourne sur le RTL et note le nombre de cycles réellement pris, que l'on compare à la prédiction du vérificateur. La règle : le réel ne doit jamais dépasser la prédiction.
+
+**Le résultat.** Sur 600 programmes, jamais un cycle de plus que prévu. Sur le code sans branchement et sans décalage par registre, la prédiction est exacte au cycle près, à chaque fois.
+
+**Ce que le test a appris au vérificateur.**
+- Une fonction appelée deux fois entre une ancre et une échéance était prise pour une boucle, et le programme refusé à tort. Chaque appel revient maintenant à son propre site.
+- Un décalage par registre était toujours compté au pire, 31 positions. Le vérificateur utilise maintenant la valeur du registre quand il la connaît. Les programmes en ligne droite exactement prédits passent de 31 % à 72 %. Les autres décalent tous d'une quantité vraiment inconnue, lue en mémoire ou sur une broche.
+
+**En continu.** Le CI lance 150 nouveaux programmes au hasard à chaque push, avec une graine différente à chaque fois.
+
+**À retenir.** Ce qu'on ne peut pas prouver, on peut au moins essayer très fort de le casser.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

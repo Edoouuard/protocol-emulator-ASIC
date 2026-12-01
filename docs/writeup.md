@@ -18,6 +18,7 @@ Most protocol emulators get their timing from testing. PinV gets it from proof. 
 | Formal proofs | pin/timing unit, non-interference, loader, top level |
 | Mutation check | 15 injected bugs, 15 caught with a counterexample |
 | Timing checker | 10 programs built to fool it, 10 refused |
+| Cost model | 600 random programs on the RTL: never more cycles than predicted |
 
 ## The problem
 
@@ -98,6 +99,8 @@ I verified PinV in four layers. Each layer checks something the others cannot.
 5. It proves the exact bytes that will be loaded, refuses any store that could overwrite them, and writes a certificate with their SHA-256. Nothing is loaded without it.
 
 The cost model comes from the RTL. I generated benchmark programs for every instruction class, ran them in simulation and measured them (`tools/timing/`). Then I validated the whole model on each demo: at the smallest budget the checker accepts, the simulation shows no missed deadline. One cycle less, it shows a miss.
+
+The model is the one part of the chain that is measured, not proven. So I test it hard. A generator writes random programs: random code between an anchor and a deadline, with every instruction class, branches, calls and misaligned code. Each one runs on the RTL and records how many cycles it really took. On 600 programs, the processor never took more cycles than the checker predicted. On straight-line code without a register shift, the prediction is exact, to the cycle, every time. CI runs 150 new random programs on every push.
 
 The firmware build runs the checker. If a deadline can be missed, no binary is produced.
 

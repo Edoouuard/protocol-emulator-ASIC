@@ -24,6 +24,15 @@
   "//": "behavioural model and stop on its latches (LINTER_ERROR_ON_LATCH).",
   "LINTER_DEFINES": ["__librelane__"],
 
+  "//": "*_RESIZER_SETUP_SLACK_MARGIN - Each memory latch opens on a rising edge and its data is",
+  "//": "launched by that same edge, so the data always arrives after the latch has opened: static",
+  "//": "timing analysis borrows time and reports a slack of exactly 0 at the 4096 latch D pins.",
+  "//": "With the default margins (0.05 / 0.025 ns) the resizer counts them as violations it can",
+  "//": "never fix and loops until the 6 h CI limit. With 0, they are left alone; every other path",
+  "//": "must still have a non-negative slack at signoff.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 0,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 0,
+
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 25,

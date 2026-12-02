@@ -15,10 +15,10 @@ module pinv_ram_eq (
 
     wire [31:0] rdata;
     wire [32*WORDS-1:0] q;
-    wire [3:0] wr; wire [1:0] wa; wire [31:0] wd; wire [4*WORDS-1:0] en_l;
+    wire [31:0] wd; wire [4*WORDS-1:0] gate;
     pinv_ram #(.WORDS(WORDS)) dut (
         .clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata),
-        .f_q(q), .f_wr(wr), .f_wa(wa), .f_wd(wd), .f_en_l(en_l)
+        .f_q(q), .f_wd(wd), .f_gate(gate)
     );
 
     // Reference: a flip-flop memory written on the rising edge.
@@ -39,41 +39,40 @@ module pinv_ram_eq (
             assume (we == $past(we) && waddr == $past(waddr) && wdata == $past(wdata));
     end
 
-    // Start: both memories hold the same arbitrary content, nothing in flight.
+    // Start: both memories hold the same arbitrary content, no gate open.
     genvar w;
     generate for (w = 0; w < WORDS; w = w + 1) begin : init
         always @(*) if (f_init) assume (q[32*w +: 32] == ref_mem[w]);
     end endgenerate
-    always @(*) if (f_init) assume (wr == 4'd0 && clk == 1'b1);
+    always @(*) if (f_init) assume (gate == 0 && clk == 1'b1);
 
     // The property: a read gives the same word, at every instant.
     always @(*) if (!f_init) assert (rdata == ref_mem[raddr]);
 
-    // Reachability: a write followed by a read of the same word, in the same
-    // cycle as the latch opens, and a later read.
+    // Reachability: a write, then a read of the written word while its
+    // latches are open, and a later read.
     reg f_wrote;
-    always @(posedge gstep) if (f_init) f_wrote <= 1'b0; else if (|wr && !clk) f_wrote <= 1'b1;
+    always @(posedge gstep) if (f_init) f_wrote <= 1'b0; else if (|gate && clk) f_wrote <= 1'b1;
     always @(*) if (!f_init) begin
-        cover (|wr && wa == raddr && clk && rdata != q[32*raddr +: 32]);   // bypass in use
-        cover (f_wrote && wr == 4'd0 && !clk);
+        cover (|gate && clk && gate[4*raddr] && ref_mem[raddr][7:0] != 8'h00);
+        cover (f_wrote && gate == 0 && !clk);
     end
 
-    // Invariants (help induction): a byte not being written equals the
-    // reference; a byte being written has its new value registered, and holds
-    // it once its latch has opened (clk low).
+    // Invariants (help induction). Every latch equals the reference at every
+    // instant. While clk is high, a gate that is open belongs to the last
+    // write, whose data is registered; while clk is low, each gate follows
+    // the request being made.
+    reg [3:0] l_we; reg [1:0] l_wa;
+    always @(posedge clk) begin l_we <= we; l_wa <= waddr; end
     generate for (w = 0; w < WORDS; w = w + 1) begin : inv
         genvar b;
         for (b = 0; b < 4; b = b + 1) begin : by
-            wire fly = wr[b] && wa == w;
             always @(*) if (!f_init) begin
-                if (fly) begin
-                    assert (ref_mem[w][8*b +: 8] == wd[8*b +: 8]);
-                    if (!clk) assert (q[32*w + 8*b +: 8] == wd[8*b +: 8]);
-                    if (!clk) assert (en_l[4*w + b]);
-                end else begin
-                    assert (q[32*w + 8*b +: 8] == ref_mem[w][8*b +: 8]);
-                    if (!clk) assert (!en_l[4*w + b]);
-                end
+                assert (q[32*w + 8*b +: 8] == ref_mem[w][8*b +: 8]);
+                if (clk) begin
+                    if (gate[4*w + b]) assert (l_we[b] && l_wa == w && wd[8*b +: 8] == ref_mem[w][8*b +: 8]);
+                end else
+                    assert (gate[4*w + b] == (we[b] && waddr == w));
             end
         end
     end endgenerate

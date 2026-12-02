@@ -20,6 +20,7 @@ project:
     - "project.v"
     - "pinv_io.v"
     - "pinv_loader.v"
+    - "pinv_ram.v"
     - "picorv32.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.

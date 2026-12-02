@@ -17,7 +17,7 @@ cover: depth 40
 smtbmc yices
 
 [script]
-read -formal pinv_io_free.v pinv_loader.v picorv32_free.v
+read -formal pinv_io_free.v pinv_loader.v pinv_ram.v picorv32_free.v
 read -formal -DPINV_TOP_FORMAL project.v
 chparam -set MEM_WORDS 4 tt_um_edoouuard_protoemu
 prep -top tt_um_edoouuard_protoemu
@@ -26,5 +26,6 @@ prep -top tt_um_edoouuard_protoemu
 ../src/project.v
 pinv_io_free.v
 ../src/pinv_loader.v
+../src/pinv_ram.v
 picorv32_free.v
 top_props.vh

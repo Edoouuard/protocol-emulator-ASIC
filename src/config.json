@@ -19,6 +19,11 @@
   "//": "high-fanout buffers; the pad cannot be placed inside a tile (GRT-0010). Exclude them.",
   "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"],
 
+  "//": "LINTER_DEFINES - The memory (pinv_ram.v) instantiates IHP latch cells under __librelane__,",
+  "//": "which synthesis defines but the linter does not: without it, the linter would read the",
+  "//": "behavioural model and stop on its latches (LINTER_ERROR_ON_LATCH).",
+  "LINTER_DEFINES": ["__librelane__"],
+
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 25,

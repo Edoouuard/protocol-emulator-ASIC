@@ -3,7 +3,7 @@
 SIM ?= icarus
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../../src
-VERILOG_SOURCES += $(SRC_DIR)/project.v $(SRC_DIR)/pinv_io.v $(SRC_DIR)/pinv_loader.v $(SRC_DIR)/picorv32.v $(PWD)/../../test/tb.v
+VERILOG_SOURCES += $(SRC_DIR)/project.v $(SRC_DIR)/pinv_io.v $(SRC_DIR)/pinv_loader.v $(SRC_DIR)/pinv_ram.v $(SRC_DIR)/picorv32.v $(PWD)/../../test/tb.v
 COMPILE_ARGS += -I$(SRC_DIR)
 COCOTB_TOPLEVEL = tb
 COCOTB_TEST_MODULES = bench_test

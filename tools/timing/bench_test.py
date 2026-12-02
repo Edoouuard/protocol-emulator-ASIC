@@ -44,7 +44,8 @@ async def bench(dut):
         for _ in range(200):
             await ClockCycles(dut.clk, 20)
             try:
-                val = int(dut.user_project.mem[0x1F0 // 4].value)
+                word = dut.user_project.ram.word[0x1F0 // 4]
+                val = sum(int(word.byte_[b].m.value) << (8 * b) for b in range(4))
             except ValueError:
                 val = 0
             if val:

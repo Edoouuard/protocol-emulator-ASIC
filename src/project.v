@@ -106,26 +106,19 @@ module tt_um_edoouuard_protoemu #(
         .trace_valid(), .trace_data()
     );
 
-    // ---- Memory (single-cycle, byte-writable) --------------------------
-    reg [31:0] mem [0:MEM_WORDS-1];
+    // ---- Memory (single-cycle reads, byte-writable, latch-based) --------
+    // The loader writes while the core is held in reset; otherwise the core.
     wire [AW-1:0] core_word = mem_addr[AW+1:2];
-    assign mem_rdata = mem[core_word];
+    wire [3:0]    ram_we    = ld_we     ? (4'b0001 << ld_addr[1:0])
+                            : mem_valid ? mem_wstrb : 4'b0000;
+    wire [AW-1:0] ram_waddr = ld_we ? ld_addr[AW+1:2] : core_word;
+    wire [31:0]   ram_wdata = ld_we ? {4{ld_data}} : mem_wdata;
 
-    always @(posedge clk) begin
-        if (ld_we) begin
-            case (ld_addr[1:0])
-                2'd0: mem[ld_addr[AW+1:2]][7:0]   <= ld_data;
-                2'd1: mem[ld_addr[AW+1:2]][15:8]  <= ld_data;
-                2'd2: mem[ld_addr[AW+1:2]][23:16] <= ld_data;
-                2'd3: mem[ld_addr[AW+1:2]][31:24] <= ld_data;
-            endcase
-        end else if (mem_valid) begin
-            if (mem_wstrb[0]) mem[core_word][7:0]   <= mem_wdata[7:0];
-            if (mem_wstrb[1]) mem[core_word][15:8]  <= mem_wdata[15:8];
-            if (mem_wstrb[2]) mem[core_word][23:16] <= mem_wdata[23:16];
-            if (mem_wstrb[3]) mem[core_word][31:24] <= mem_wdata[31:24];
-        end
-    end
+    pinv_ram #(.WORDS(MEM_WORDS)) ram (
+        .clk(clk),
+        .we(ram_we), .waddr(ram_waddr), .wdata(ram_wdata),
+        .raddr(core_word), .rdata(mem_rdata)
+    );
 
     // ---- Pin / timing unit ---------------------------------------------
     wire [15:0] pins_out;

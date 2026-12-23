@@ -1,5 +1,6 @@
 """The program prints "Hello" and a new line, then sends back every byte it receives,
-for ever: the first one, and the next one after any number of others."""
+for ever: the first one, and the next one after any number of others. The terminal sends
+a byte only when the echo of the last one is over: the program cannot listen while it sends."""
 import z3
 from pinv_prove import Device, Refused, alu, same
 
@@ -11,10 +12,15 @@ class Terminal(Device):
         super().__init__(bit)
         self.byte = [z3.BitVec(f"byte{i}", 1) for i in range(8)]
         self.unknown = {"byte": self.byte}
-        self.start, self.arrivals = None, 0
+        self.start, self.waits = None, []       # the waits still allowed, in order
 
     def wait_pin(self, path, mask, level, time):
-        if (mask, level) == (1, 0):
+        # Line idle, then one start bit, and no other wait: it might last for ever, or
+        # mistake a later edge for the start of the byte.
+        if self.waits[:1] != [(mask, level)]:
+            raise Refused("expected: wait for the line to be idle, then once for the start bit")
+        self.waits = self.waits[1:]
+        if level == 0:
             self.start = time                       # the falling edge of the start bit
 
     def can_give_up(self, path):
@@ -53,7 +59,7 @@ def run(image, explore, Path, bit=64):
     while True:
         p = begin.copy()
         p.dev = Terminal(bit)
-        p.dev.idle, p.dev.level = True, 1
+        p.dev.idle, p.dev.level, p.dev.waits = True, 1, [(1, 1), (1, 0)]
         p.cond = []
         for i in forget:
             p.regs[i] = Path.fresh(f"x{i}")

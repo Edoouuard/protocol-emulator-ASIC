@@ -16,18 +16,26 @@ class Slave(Device):
         self.present = z3.BitVec("present", 1)
         self.unknown = {"value": self.value, "present": [self.present]}
         self.broken = False             # a wait gave up: from there on the bus can do anything
-        self.sda = self.scl = 1         # what the master does to the lines
+        self.sda = self.scl = None      # what the master does to the lines, None until it has released both
         self.pull = 0                   # 1 when the device pulls SDA low
         self.bus, self.count, self.bytes, self.byte = "free", 0, [], []
         self.reading = False
 
     def moved(self, path, new):
-        if new[8] == 1 or new[9] == 1:
-            raise Refused("drives an open-drain line high")
+        if self.sda is None:            # an earlier program may have left the lines in any state
+            if new[8] is None and new[9] is None:
+                self.sda = self.scl = 1             # both released: the bus is taken as free from here
+            elif not (isinstance(new[8], str) or isinstance(new[9], str)):
+                raise Refused("pulls a line before it has released both")
+            return
+        if any(new[i] is not None and not (isinstance(new[i], int) and new[i] == 0) for i in (8, 9)):
+            raise Refused("may drive an open-drain line high")
         sda, scl = (1 if new[8] is None else 0), (1 if new[9] is None else 0)
         if self.broken:
             self.sda, self.scl = sda, scl
             return
+        if scl != self.scl and sda != self.sda:
+            raise Refused("SDA and SCL move together")
         if scl and self.scl and sda != self.sda:
             if self.pull != 0:
                 raise Refused("START or STOP while the device holds the line")
@@ -63,7 +71,7 @@ class Slave(Device):
 
     def read(self, path, when):
         pins = super().read(path, when)         # unknown, unless the bus is as it should be
-        if not self.broken:
+        if not self.broken and self.sda is not None:
             pins[8], pins[9] = band(self.sda, bnot(self.pull)), self.scl
         return pins
 

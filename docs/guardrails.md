@@ -14,9 +14,9 @@ A policy is four rules that a person writes before the program exists (`policies
 
 | Rule | Meaning |
 |---|---|
-| `outputs` | the only pins the program may ever write or enable, reload state included |
-| `open_drain` | of these, pins it may pull low but never drive high |
-| `bounded_waits` | every wait for a pin has a limit |
+| `outputs` | the only pins the program may ever write or enable. At a reload, the others keep the level they had before it, or go back to the reset state (0, not enabled) if it uses `SET_IDLE` |
+| `open_drain` | of these, pins it may pull low but never drive high, once its first instructions have run (see Limits) |
+| `limited_wait_pin` | every `WAIT_PIN` instruction runs with a limit |
 | `may_lock` | whether it may lock the chip |
 
 ```bash
@@ -52,12 +52,16 @@ A program without a functional proof can go through with `--no-spec`, but the te
 
 ## Tests
 
-`tools/guard_tests/run.py`, in CI: every demo against its policy, 10 trap programs, 5 malformed policies, 10 attempts to get past the approvals, and 200,000 random operations comparing the arithmetic of the tool with the exact one.
+`tools/guard_tests/run.py`, in CI: every demo against its policy, 14 trap programs, 5 malformed policies, 11 attempts to get past the approvals, 2 false session logs, and 200,000 random operations comparing the arithmetic of the tool with the exact one.
+
+Two more tests, also in CI, compare the tool with the RTL of the chip. `fuzz_step.py` runs single instructions: every 16-bit encoding, and random 32-bit ones. `fuzz_guard.py` runs whole random programs that start from a random idle state and are restarted while they run: whatever an accepted program does, the tool must have foreseen it. They were written after a review that broke the first version of the tool with two programs, one behind a misaligned store and one behind a jump below address 0.
 
 ## Limits
 
 - **The gate is software, outside the chip.** The chip does not check approvals. Someone who holds the loader pins can load anything; the witness then shows it, afterwards.
 - **`pinv_guard` is not itself proven.** It was written with an AI and is tested, not verified. It shares its instruction decoder with `pinv_prove`.
+- **An earlier program leaves traces.** The state it chose with `SET_IDLE` stays on the pins until the next program changes it, or until a chip reset. So a program with `open_drain` pins must write them low first, before any jump and any other PinV instruction, or it is refused. For those first cycles, and on pins outside its policy, the levels are those of the earlier program.
+- **`limited_wait_pin` is about one instruction.** A loop that reads a pin again and again, or a `WAIT_UNTIL` a minute away, is not refused.
 - **A policy can be too wide.** It is the file to read first.
 - **Two keys are not two people.** The evaluator decides who is in the signers file, and must keep it, the tools and the policies out of the author's reach.
 - **A message can hide in timing or data on an allowed pin.** The policy limits where a program acts, not everything it could encode there.

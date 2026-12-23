@@ -6,7 +6,9 @@ Every demo must satisfy its policy. Every trap must be refused, for the
 expected reason. Two traps are PROVEN by pinv_prove first: they do their job
 for every input, and something else as well.                python3 run.py
 """
+import importlib.util
 import pathlib
+import py_compile
 import random
 import subprocess
 import sys
@@ -15,9 +17,10 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "prove_tests")]
 import pinv_gate                                            # noqa: E402
+import pinv_receipt                                         # noqa: E402
 import pinv_guard as G                                      # noqa: E402
 from pinv_prove import Refused, alu as exact                # noqa: E402
-from run import PRINT, build, verdict                       # noqa: E402
+from run import FLAGS, PRINT, build, verdict                       # noqa: E402
 
 PROGRAMS = ROOT / "test" / "programs"
 UART_INIT = "    call uart_init\n"
@@ -43,6 +46,31 @@ TRAPS = [
      "overwrite its own instructions", None),
     ("uart_echo", "writes where its input says", "    call uart_rx\n    call uart_tx\n",
      "    call uart_rx\n    sb   a0, 0(a0)\n    call uart_tx\n", "address that is not certain", None),
+]
+# Two programs that raise uo[5] on the chip, and that the first version of the tool accepted.
+HIDDEN = "    li   t0, 32\n    PIN_OUT(zero, t0, t0)\n"
+RAW = [
+    ("hides a store behind a misaligned address", """
+    la   t1, spot
+    la   t2, new
+    lw   t2, 0(t2)
+    sw   t2, 2(t1)          /* the chip ignores the low bits: it writes spot */
+    j    spot
+    .balign 4
+new:  c.j  . + 8
+    .half 1
+spot: c.j  end
+    .half 0, 0, 0
+""" + HIDDEN + "end: j end\n", "overwrite its own instructions"),
+    ("jumps before address 0, to code it has just written", """
+    la   t2, new
+    lw   t0, 0(t2)
+    lw   t1, 4(t2)
+    sw   t0, 0x1F8(zero)
+    sw   t1, 0x1FC(zero)
+    beq  zero, zero, _start - 8
+    .balign 4
+new:""" + HIDDEN + "1:  j 1b\n    .rept 8\n    c.j  .\n    .endr\n", "outside the program"),
 ]
 GOOD = '{"outputs": [0], "open_drain": [], "bounded_waits": false, "may_lock": false}'
 BAD_POLICIES = [
@@ -115,8 +143,19 @@ def gate_tests(tmp, report):
     # People can be wrong or fooled: two signatures do not replace a proof.
     cheat = (PROGRAMS / "cheat_spi_hardcoded.bin").read_bytes()
     text = pinv_gate.statement(cheat, pol, spec)
-    report("two people approve a cheat", refusal(R, cheat, pol, spec, signers,
-           [sign("alice", text, "cheat"), sign("bob", text, "cheat")], 2, **quiet), "COUNTEREXAMPLE")
+    both = [sign("alice", text, "cheat"), sign("bob", text, "cheat")]
+    report("two people approve a cheat", refusal(R, cheat, pol, spec, signers, both, 2, **quiet), "COUNTEREXAMPLE")
+    # What runs is the specification that was signed, not a compiled copy left in __pycache__.
+    f = ROOT / "specs" / "spi_jedec.py"
+    weak = f.read_text().replace("return z3.And(sent, self.printed(", "return z3.BoolVal(True) or (sent, self.printed(")
+    (tmp / "weak.py").write_text(weak)
+    copy = pathlib.Path(importlib.util.cache_from_source(str(f)))
+    py_compile.compile(str(tmp / "weak.py"), str(copy), str(f), True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    try:
+        report("a false compiled specification", refusal(R, cheat, pol, spec, signers, both, 2, **quiet), "COUNTEREXAMPLE")
+    finally:
+        copy.unlink()
     # From the command line: nothing is written unless everything holds.
     (tmp / "signers").write_text(signers)
     for sigs, code in (([a], 1), ([a, b], 0)):
@@ -126,6 +165,38 @@ def gate_tests(tmp, report):
                             "--out", out, *[x for s in sigs for x in ("--sig", s)]], capture_output=True, text=True)
         good = r.returncode == code and out.exists() == (code == 0) and (code or out.read_bytes() == image)
         report(f"command line, {len(sigs)} approval(s)", None if good else r.stdout + r.stderr, None)
+
+
+def receipt_test():
+    """The load counter of the chip stops at 255: the limit must be on the real number."""
+    key, log = b"k" * 16, [("load", b"\1")] * 400
+    chip = pinv_receipt.Witness(key)
+    for _, image in log:
+        chip.load(image)
+    facts = bytes([0b101001, 0, 255, 0]) + bytes(8) + (1).to_bytes(4, "little") + bytes(8)
+    problems, _ = pinv_receipt.check([*log, ("receipt", facts + chip.receipt(facts))], key, max_loads=300)
+    return "; ".join(problems) or None
+
+
+def swapped_byte_test():
+    """255 loads, then one more at once: its first byte, m, enters the sponge before the
+    receipt. The author flips the bits of m in the receipt and says that the byte was 0.
+    For each m, the log must be refused (reproduced on the RTL with m = 2)."""
+    key, good, rest = b"k" * 16, b"\1", b"\2\3"
+    for m in range(2, 32, 2):
+        chip, log = pinv_receipt.Witness(key), []
+        for _ in range(255):
+            chip.load(good)
+            log.append(("load", good))
+        for seq, flags, load in ((0, 0b101001 ^ m, bytes([0]) + rest), (1, 0b101001, None)):
+            facts = bytes([flags, seq, 255, 0]) + bytes(8) + (1).to_bytes(4, "little") + bytes(8)
+            log.append(("receipt", facts + chip.receipt(facts)))
+            if load:
+                chip.load(load)
+                log.append(("load", load))
+        if not pinv_receipt.check(log, key)[0]:
+            return None
+    return "all refused"
 
 
 def main():
@@ -154,7 +225,14 @@ def main():
                 good, why = verdict(trap, name)
                 report(f"trap, {name}, {what}, functional proof", None if good else why, None)
             report(f"trap, {name}, {what}, policy", refusal(G.guard, trap, policy(name)), want)
+        for what, text, want in RAW:
+            (tmp / "raw.S").write_text('#include "pinv.h"\n    .section .text.start\n    .globl _start\n_start:\n' + text)
+            subprocess.run(["riscv64-unknown-elf-gcc", *FLAGS, "-o", tmp / "raw.elf", tmp / "raw.S"], check=True)
+            subprocess.run(["riscv64-unknown-elf-objcopy", "-O", "binary", tmp / "raw.elf", tmp / "raw.bin"], check=True)
+            report(f"trap, {what}, policy", refusal(G.guard, (tmp / "raw.bin").read_bytes(), policy("uart_echo")), want)
         gate_tests(tmp, report)
+    report("400 loads, 300 allowed", receipt_test(), "400 loads")
+    report("a byte moved from the program to the receipt", swapped_byte_test(), "all refused")
     print(f"{fails} failure(s)")
     sys.exit(1 if fails else 0)
 

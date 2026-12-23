@@ -28,7 +28,7 @@ import argparse
 import json
 import sys
 
-from pinv_prove import ALU, BR, LD, M32, MEM, ST, Refused, decode, signed
+from pinv_prove import ALU, BR, LD, M32, MEM, ST, Refused, decode, signed, touched
 
 TOP = (0, 0)                        # (mask of known bits, their values)
 KEYS = {"outputs", "open_drain", "bounded_waits", "may_lock"}
@@ -146,7 +146,7 @@ class Guard:
                 if new != old:
                     states[nkey] = new
                     todo.append(nkey)
-        self.count = len({pc for pc, _ in states})
+        self.states, self.count = states, len({pc for pc, _ in states})
 
     def no(self, pc, why):
         raise Refused(f"at {pc:#x}: {why}")
@@ -182,7 +182,7 @@ class Guard:
 
         if op in BR.values():
             t = taken(op, a, b)
-            return [((x, calls), r) for x, go in ((pc + imm, t is not False), (nxt, t is not True)) if go]
+            return [((x, calls), r) for x, go in ((pc + imm & M32, t is not False), (nxt, t is not True)) if go]
         if op == "jal":
             if pc + imm == pc:
                 return []                                   # the end: `j .`
@@ -191,7 +191,7 @@ class Guard:
                 calls += (nxt,)
                 if len(calls) > 8:
                     self.no(pc, "calls nested too deep")
-            return [((pc + imm, calls), r)]
+            return [((pc + imm & M32, calls), r)]
         if op == "jalr":
             if not is_const(a):
                 self.no(pc, "a jump whose target is not certain")
@@ -210,8 +210,7 @@ class Guard:
         elif op in LD.values():
             width = {"b": 1, "h": 2, "w": 4}[op[1]]
             k = v = 0
-            for i in range(width):
-                at = (a[1] + imm + i) % MEM
+            for i, at in enumerate(touched(a[1] + imm, width)):
                 if is_const(a) and at < size and at not in self.dirty:
                     k, v = k | 0xFF << 8 * i, v | self.image[at] << 8 * i
             if width < 4:
@@ -224,7 +223,7 @@ class Guard:
         elif op in ST.values():
             if not is_const(a):
                 self.no(pc, "writes to an address that is not certain")
-            self.dirty.update((a[1] + imm + i) % MEM for i in range({"b": 1, "h": 2, "w": 4}[op[1]]))
+            self.dirty.update(touched(a[1] + imm, {"b": 1, "h": 2, "w": 4}[op[1]]))
             rd = 0
         elif op.endswith("i") and op[:-1] in (*ALU.values(), "sra"):
             val = alu(op[:-1], a, const(imm))

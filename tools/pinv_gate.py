@@ -107,7 +107,10 @@ def release(image, policy, spec, signers, signatures, need, say=print):
     say(f"  approved by {', '.join(names)}")
     if spec:
         name, params = parse_spec(spec)
-        pinv_prove.prove(image, pinv_prove.load_spec(name), params, say=say)
+        mod = pinv_prove.load_spec(name)
+        if sha(mod.source).encode() not in message:
+            raise Refused("the specification changed after the approvals were checked")
+        pinv_prove.prove(image, mod, params, say=say)
     else:
         pinv_prove.prove_timing(image)
         say("  timing proven; function NOT proven, and the approvers signed that")

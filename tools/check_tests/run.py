@@ -78,9 +78,10 @@ LIMITS = [
     ("jtag_idcode", "CLK_HALF", 24, 2, {"UART_TX_ONLY": 1}),
     ("swd_dpidr", "CLK_HALF", 24, 2, {"UART_TX_ONLY": 1}),
     ("can_send", "CAN_BIT", 80, 4, {}),
+    ("i2c_target", "I2C_HOLD", 77, 1, {}),
 ]
 # What each program is linked with (default: uart.S), as in firmware/Makefile.
-LIBS = {"ws2812": [], "can_send": [], "jtag_idcode": ["uart.S", "bits.S", "hex.S"],
+LIBS = {"ws2812": [], "can_send": [], "i2c_target": [], "jtag_idcode": ["uart.S", "bits.S", "hex.S"],
         "swd_dpidr": ["uart.S", "bits.S", "hex.S"]}
 
 

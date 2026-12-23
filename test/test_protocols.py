@@ -665,3 +665,219 @@ async def test_can_stuck_bus(dut):
     await can_host(dut, can_request(0x123, b"x"))
     expect(await can_answer(dut, rec, 1, 30000) == b"S", "a stuck bus was not reported")
     expect(len(bus.edges) == n, "the chip drove a stuck bus")
+
+
+# ---------------------------------------------------------------------------
+# I2C target: the chip is the device, the testbench is the controller
+# ---------------------------------------------------------------------------
+
+I2C_TARGET = 0x27
+
+
+class I2cController:
+    """Standard mode controller at 100 kHz, with the shortest times that the I2C
+    specification (UM10204, table 10) allows it, in cycles of 25 ns."""
+    LOW, HIGH = 4700 // CLK_NS, 4000 // CLK_NS      # and 1.3 us of rise and fall times
+    EDGE = (10000 - 4700 - 4000) // CLK_NS // 2     # spent after each edge
+    DATA = 300 // CLK_NS                            # SDA changes this long after SCL falls
+    VALID = 3450 // CLK_NS                          # tVD;DAT, tVD;ACK: the target must be ready
+    SETUP = 250 // CLK_NS                           # tSU;DAT
+
+    def __init__(self, dut):
+        self.dut = dut
+        dut.sda_dev_low.value = 0
+        dut.scl_dev_low.value = 0
+        self.slowest, self.faults = 0, []
+        self.check = True
+        cocotb.start_soon(self._watch())
+
+    async def _watch(self):
+        """Every change of SDA made by the chip must fall while SCL is low,
+        early enough; the chip must never touch SCL."""
+        prev, fell, cycle = None, 0, 0
+        while True:
+            await RisingEdge(self.dut.clk)
+            cycle += 1
+            try:
+                oe, scl = int(self.dut.uio_oe.value), int(self.dut.scl_bus.value)
+                high = oe & int(self.dut.uio_out.value) & 1
+            except ValueError:
+                continue
+            pull = oe & 1
+            if oe & 2 or high:
+                self.faults.append("the target drives SCL, or SDA high")
+            if prev and scl == 0 and prev[0] == 1:
+                fell = cycle
+            if prev and pull != prev[1] and self.check:
+                late = cycle - fell
+                self.slowest = max(self.slowest, late)
+                if scl:
+                    self.faults.append("the target moved SDA while SCL was high")
+                elif late > self.VALID:
+                    self.faults.append(f"SDA valid {late} cycles after SCL fell")
+            prev = (scl, pull)
+
+    async def wait(self, n):
+        await ClockCycles(self.dut.clk, n)
+
+    def sda(self, level):
+        self.dut.sda_dev_low.value = 1 - level
+
+    def scl(self, level):
+        self.dut.scl_dev_low.value = 1 - level
+
+    async def start(self):
+        """From an idle bus, or from SCL low (repeated START)."""
+        self.sda(1)
+        await self.wait(self.LOW)
+        self.scl(1)
+        await self.wait(self.LOW)           # tSU;STA and tBUF
+        self.sda(0)
+        await self.wait(self.HIGH)          # tHD;STA
+        self.scl(0)
+
+    async def stop(self):
+        await self.wait(self.DATA)
+        self.sda(0)
+        await self.wait(self.LOW - self.DATA)
+        self.scl(1)
+        await self.wait(self.HIGH)
+        self.sda(1)
+        await self.wait(self.LOW)
+
+    async def bit(self, level):
+        """One clock; returns SDA as the controller samples it."""
+        await self.wait(self.DATA)
+        self.sda(level)
+        await self.wait(self.LOW + self.EDGE - self.DATA)
+        self.scl(1)
+        await self.wait(self.EDGE + self.HIGH)
+        value = int(self.dut.sda_bus.value)
+        self.scl(0)
+        return value
+
+    async def write(self, byte):
+        """Returns True if the target acknowledged."""
+        for i in range(7, -1, -1):
+            await self.bit(byte >> i & 1)
+        return await self.bit(1) == 0
+
+    async def read(self, ack):
+        value = 0
+        for _ in range(8):
+            value = value << 1 | await self.bit(1)
+        await self.bit(0 if ack else 1)
+        return value
+
+
+def set_inputs(dut, value):
+    for i in range(7):
+        set_ui_bit(dut, i, value >> i & 1)
+
+
+async def target_start(dut, image):
+    await reset(dut)
+    bus = I2cController(dut)
+    mon = DeadlineMonitor(dut)
+    await load_program(dut, proven_image(image))
+    await ClockCycles(dut.clk, 300)
+    return bus, mon, lambda: int(dut.uo_out.value) & 0x7F
+
+
+async def run_i2c_target(dut, image):
+    bus, mon, port = await target_start(dut, image)
+    rnd = random.Random(2)
+    # write three bytes in one transaction
+    await bus.start()
+    expect(await bus.write(I2C_TARGET << 1), "address not acknowledged")
+    for value in (0x55, 0x2A, 0x13):
+        expect(await bus.write(value), "data not acknowledged")
+        expect(port() == value, f"outputs {port():#x} after writing {value:#x}")
+    await bus.stop()
+    # another address: silence, and nothing changes
+    await bus.start()
+    expect(not await bus.write(I2C_TARGET + 1 << 1), "it answered to another address")
+    expect(not await bus.write(0x7F), "it acknowledged data for another device")
+    await bus.stop()
+    expect(port() == 0x13, "data for another device reached the outputs")
+    # read several bytes: each one is the inputs at that moment
+    await bus.start()
+    values = [rnd.randrange(128) for _ in range(4)]
+    set_inputs(dut, values[0])
+    expect(await bus.write(I2C_TARGET << 1 | 1), "read address not acknowledged")
+    got = []
+    for n in range(4):
+        await bus.wait(40)
+        got.append(await bus.read(ack=n < 3) if n == 3 else await read_then(dut, bus, values[n + 1]))
+    await bus.stop()
+    expect(got == values, f"read {got}, expected {values}")
+    # write, repeated START, read; a write to the port in between
+    await bus.start()
+    expect(await bus.write(I2C_TARGET << 1) and await bus.write(0x64), "not acknowledged")
+    await bus.start()
+    set_inputs(dut, 0x1B)
+    expect(await bus.write(I2C_TARGET << 1 | 1), "not acknowledged after a repeated START")
+    expect(await bus.read(ack=False) == 0x1B and port() == 0x64, "wrong data after a repeated START")
+    await bus.stop()
+    expect(not bus.faults, f"{bus.faults[:3]}")
+    dut._log.info(f"I2C target: SDA valid at most {bus.slowest} cycles after SCL falls "
+                  f"({bus.slowest * CLK_NS} ns, 3450 allowed)")
+    expect(not mon.misses, f"missed deadlines: {mon.misses}")
+    dut._log.info(f"deadlines: worst observed segments {mon.segments}")
+
+
+async def read_then(dut, bus, next_inputs):
+    """Read a byte; the inputs change while it is on the bus."""
+    value = 0
+    for i in range(8):
+        value = value << 1 | await bus.bit(1)
+        if i == 3:
+            set_inputs(dut, next_inputs)
+    await bus.bit(0)
+    return value
+
+
+@cocotb.test()
+async def test_i2c_target(dut):
+    """I2C target at 100 kHz: writes, reads, repeated START, another address."""
+    await run_i2c_target(dut, "i2c_target")
+
+
+@cocotb.test()
+async def test_i2c_target_wrong(dut):
+    """I2C target, wrong build: SDA moves 130 cycles after SCL. It is exact, and
+    pinv_check proves it, but the I2C specification does not allow it."""
+    await refused(run_i2c_target, dut, "i2c_target_wrong", why="cycles after SCL fell")
+
+
+@cocotb.test()
+async def test_i2c_target_disturbed(dut):
+    """I2C target: a STOP or a START in the middle of a byte, and a clock that
+    stops while the chip holds SDA low. It always comes back."""
+    bus, mon, port = await target_start(dut, "i2c_target")
+    for cut in (bus.stop, bus.start):
+        await bus.start()
+        expect(await bus.write(I2C_TARGET << 1), "address not acknowledged")
+        for level in (1, 0, 1):
+            await bus.bit(level)
+        await cut()
+        if cut == bus.stop:
+            await bus.start()
+        expect(await bus.write(I2C_TARGET << 1), "lost after an interrupted byte")
+        expect(await bus.write(0x31) and port() == 0x31, "wrong data after an interrupted byte")
+        await bus.stop()
+    set_inputs(dut, 0)
+    await bus.start()
+    expect(await bus.write(I2C_TARGET << 1 | 1), "read address not acknowledged")
+    await bus.bit(1)                        # the chip now holds SDA low; the clock stops low
+    await bus.wait(1000)
+    expect(int(dut.sda_bus.value) == 0, "the first bits are zeros")
+    bus.check = False
+    await bus.wait(2 * 4000)                # two waits of I2C_LIMIT
+    expect(int(dut.sda_bus.value) == 1, "the chip blocks the bus")
+    bus.check = True
+    await bus.stop()
+    await bus.start()
+    expect(await bus.write(I2C_TARGET << 1) and await bus.write(0x0C) and port() == 0x0C, "it did not come back")
+    await bus.stop()
+    expect(not bus.faults, f"{bus.faults[:3]}")

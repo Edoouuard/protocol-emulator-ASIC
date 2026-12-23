@@ -881,3 +881,104 @@ async def test_i2c_target_disturbed(dut):
     expect(await bus.write(I2C_TARGET << 1) and await bus.write(0x0C) and port() == 0x0C, "it did not come back")
     await bus.stop()
     expect(not bus.faults, f"{bus.faults[:3]}")
+
+
+# ---------------------------------------------------------------------------
+# PS/2: a keyboard. DATA = uio[0], CLK = uio[1], both open drain
+# ---------------------------------------------------------------------------
+
+class Ps2Keyboard:
+    """Sends bytes at the highest clock rate allowed (16.7 kHz, 30 us per half).
+    DATA changes 5 us after CLK rises, the least the specification allows. A
+    host that pulls CLK low stops it: it sends the whole byte again later."""
+    HALF, CHANGE = 30000 // CLK_NS, 5000 // CLK_NS
+
+    def __init__(self, dut):
+        self.dut = dut
+        self.stopped, self.inhibits = 0, []
+        dut.sda_dev_low.value = 0
+        dut.scl_dev_low.value = 0
+        cocotb.start_soon(self._watch())
+
+    async def _watch(self):
+        low = 0
+        while True:
+            await RisingEdge(self.dut.clk)
+            try:
+                host = int(self.dut.uio_oe.value) >> 1 & 1
+            except ValueError:
+                continue
+            if host:
+                low += 1
+            elif low:
+                self.inhibits.append(low)
+                low = 0
+
+    async def high(self, cycles):
+        """CLK released for some time: False if the host pulls it low."""
+        for _ in range(cycles // 20):
+            await ClockCycles(self.dut.clk, 20)
+            if not int(self.dut.scl_bus.value):
+                return False
+        return True
+
+    async def send(self, byte, parity=None, stop=1, bits=11):
+        data = [byte >> i & 1 for i in range(8)]
+        parity = 1 - sum(data) % 2 if parity is None else parity
+        while True:
+            while not await self.high(50000 // CLK_NS):     # idle for 50 us first
+                pass
+            if await self.frame(([0] + data + [parity, stop])[:bits]):
+                return
+            self.stopped += 1
+
+    async def frame(self, frame):
+        for bit in frame:
+            self.dut.sda_dev_low.value = 1 - bit
+            if not await self.high(self.HALF - self.CHANGE):
+                self.dut.sda_dev_low.value = 0
+                return False
+            self.dut.scl_dev_low.value = 1
+            await ClockCycles(self.dut.clk, self.HALF)
+            self.dut.scl_dev_low.value = 0
+            await ClockCycles(self.dut.clk, self.CHANGE)
+        self.dut.sda_dev_low.value = 0
+        return True
+
+
+async def run_ps2(dut, image, frames, expected):
+    await reset(dut)
+    rec = EdgeRecorder(dut, 0)
+    kbd = Ps2Keyboard(dut)
+    mon = DeadlineMonitor(dut)
+    await load_program(dut, proven_image(image))
+    await ClockCycles(dut.clk, 500)
+    for f in frames:
+        await kbd.send(**f)
+    await ClockCycles(dut.clk, 45000 if "bits" in frames[-1] else 10000)
+    text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+    dut._log.info(f"PS/2: UART {text!r}, host held CLK low for {kbd.inhibits} cycles")
+    expect(text == expected, f"printed {text!r}, expected {expected!r}")
+    expect(min(kbd.inhibits) * CLK_NS >= 100000, "CLK must be held low for 100 us or more")
+    expect(kbd.stopped == 0, "a byte was interrupted")
+    expect(not mon.misses, f"missed deadlines: {mon.misses}")
+
+
+@cocotb.test()
+async def test_ps2_receive(dut):
+    """PS/2: the A key pressed and released (1C, F0 1C), then all-0 and all-1 bytes."""
+    await run_ps2(dut, "ps2_receive", [dict(byte=b) for b in (0x1C, 0xF0, 0x1C, 0x00, 0xFF)],
+                  b"1C\nF0\n1C\n00\nFF\n")
+
+
+@cocotb.test()
+async def test_ps2_errors(dut):
+    """PS/2: wrong parity, wrong stop bit and a frame cut short; a good byte still passes."""
+    await run_ps2(dut, "ps2_receive", [dict(byte=0x1C, parity=1), dict(byte=0x1C), dict(byte=0x5A, stop=0),
+                                       dict(byte=0x1C, bits=6)], b"?1C\n??")
+
+
+@cocotb.test()
+async def test_ps2_wrong(dut):
+    """PS/2, wrong build: DATA is sampled 40 us after CLK falls, when it may have changed."""
+    await refused(run_ps2, dut, "ps2_receive_wrong", [dict(byte=0x1C)], b"1C\n", why="printed")

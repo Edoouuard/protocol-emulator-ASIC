@@ -31,6 +31,8 @@ build can_send          can_send    BIT_CYCLES=64
 build can_send_wrong    can_send    BIT_CYCLES=64 EXTRA=-DCAN_POLY=0x4591
 build i2c_target        i2c_target  EXTRA=-DI2C_LIMIT=4000
 build i2c_target_wrong  i2c_target  EXTRA="-DI2C_LIMIT=4000 -DI2C_HOLD=130"
+build ps2_receive       ps2_receive BIT_CYCLES=64
+build ps2_receive_wrong ps2_receive BIT_CYCLES=64 EXTRA=-DPS2_SAMPLE=1600
 # a cheat with perfect timing, for test_cheat_needs_a_proof
 python3 ../tools/prove_tests/run.py --write-cheat $out/cheat_spi_hardcoded
 rm -rf build

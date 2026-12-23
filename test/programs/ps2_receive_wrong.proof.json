@@ -1,0 +1,45 @@
+{
+ "format": "pinv-proof-1",
+ "elf": "build/ps2_receive.elf",
+ "status": "proven",
+ "image_size": 222,
+ "image_sha256": "80a7035b0d551993df4ebcea0fbcac2855596bcc7e64153c73ba54c462d01faa",
+ "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "deadlines": {
+  "found": 4,
+  "analysed": 4,
+  "not_covered": 0,
+  "unreachable": 0,
+  "list": [
+   {
+    "at": "0x36",
+    "anchor": "0x20",
+    "worst": 39,
+    "deadline": 1600,
+    "declared": null
+   },
+   {
+    "at": "0x8a",
+    "anchor": "0x7e",
+    "worst": 17,
+    "deadline": 4400,
+    "declared": null
+   },
+   {
+    "at": "0xb0",
+    "anchor": "0xa6",
+    "worst": 16,
+    "deadline": 64,
+    "declared": 64
+   },
+   {
+    "at": "0xb8",
+    "anchor": "0xb0",
+    "worst": 13,
+    "deadline": 64,
+    "declared": 64
+   }
+  ]
+ },
+ "errors": []
+}

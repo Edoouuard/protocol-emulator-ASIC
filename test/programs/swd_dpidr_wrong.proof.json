@@ -1,0 +1,73 @@
+{
+ "format": "pinv-proof-1",
+ "elf": "build/swd_dpidr.elf",
+ "status": "proven",
+ "image_size": 294,
+ "image_sha256": "0c3b97f50ee2368e9ee474d7a89bda07b084f74ac6506af3046d7d24b74fd420",
+ "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "deadlines": {
+  "found": 8,
+  "analysed": 8,
+  "not_covered": 0,
+  "unreachable": 0,
+  "list": [
+   {
+    "at": "0xc0",
+    "anchor": "0xb6",
+    "worst": 16,
+    "deadline": 64,
+    "declared": 64
+   },
+   {
+    "at": "0xc8",
+    "anchor": "0xc0",
+    "worst": 13,
+    "deadline": 64,
+    "declared": 64
+   },
+   {
+    "at": "0xe4",
+    "anchor": "0xd8",
+    "worst": 15,
+    "deadline": 24,
+    "declared": 12
+   },
+   {
+    "at": "0xe8",
+    "anchor": "0xf8",
+    "worst": 12,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xf0",
+    "anchor": "0xe8",
+    "worst": 9,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xf4",
+    "anchor": "0xf0",
+    "worst": 6,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xf8",
+    "anchor": "0xf4",
+    "worst": 6,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0x100",
+    "anchor": "0xf8",
+    "worst": 10,
+    "deadline": 12,
+    "declared": 12
+   }
+  ]
+ },
+ "errors": []
+}

@@ -25,12 +25,12 @@ Exit code: 0 = PROVEN, 1 = REFUSED. What has to be trusted: docs/proof.md.
 """
 import argparse
 import hashlib
-import importlib.util
 import io
 import pathlib
 import subprocess
 import sys
 import tempfile
+import types
 from contextlib import redirect_stdout
 
 import z3
@@ -114,6 +114,12 @@ def same(a, b):
 def signed(x, n):
     x &= (1 << n) - 1
     return x - (1 << n) if x >> (n - 1) else x
+
+
+def touched(addr, n):
+    """The bytes of memory that a load or a store of n bytes uses. The chip does not
+    trap on a misaligned address: it ignores the low bits. Addresses wrap at 512."""
+    return [((addr & -n) + k) % MEM for k in range(n)]
 
 
 # --------------------------------------------------------------------------
@@ -308,8 +314,8 @@ class Path:
 
     def load(self, addr, n):
         out = []
-        for k in range(n):
-            b = self.mem[(addr + k) % MEM]
+        for k in touched(addr, n):
+            b = self.mem[k]
             if b is None:
                 raise Refused(f"reads memory that was never written ({addr:#x}) at {self.pc:#x}")
             out += [bit(b, i) for i in range(8)]
@@ -348,17 +354,17 @@ class Path:
                 others.append(q)
                 self.cond.append(c)
             if yes:
-                nxt = pc + imm
+                nxt = pc + imm & M32
         elif op in LD.values():
             n = {"b": 1, "h": 2, "w": 4}[op[1]]
             bits = self.load(self.known(a, "an address") + imm & M32, n)
             val = word(bits + [0 if op.endswith("u") else bits[-1]] * (32 - len(bits)))
         elif op in ST.values():
             addr = self.known(a, "an address") + imm & M32
-            for k in range({"b": 1, "h": 2, "w": 4}[op[1]]):
-                if (addr + k) % MEM < self.size:
+            for k, at in enumerate(touched(addr, {"b": 1, "h": 2, "w": 4}[op[1]])):
+                if at < self.size:
                     raise Refused(f"writes over the program at {pc:#x}")
-                self.mem[(addr + k) % MEM] = word([bit(b, 8 * k + i) for i in range(8)])
+                self.mem[at] = word([bit(b, 8 * k + i) for i in range(8)])
         elif op.endswith("i") and op[:-1] in (*ALU.values(), "sra"):
             val = alu(op[:-1], a, imm & M32)
         elif op in (*ALU.values(), "sub", "sra"):
@@ -602,10 +608,11 @@ def load_spec(name):
     f = HERE.parent / "specs" / f"{name}.py"
     if not f.exists():
         raise SystemExit(f"no specification {f}")
-    sys.path.insert(0, str(HERE))
-    m = importlib.util.spec_from_file_location(name, f)
-    mod = importlib.util.module_from_spec(m)
-    m.loader.exec_module(mod)
+    # Run the text of the file itself, never the compiled copy that Python may keep
+    # in __pycache__: people read and sign the text.
+    mod = types.ModuleType(name)
+    mod.source = f.read_bytes()
+    exec(compile(mod.source, str(f), "exec"), mod.__dict__)
     return mod
 
 

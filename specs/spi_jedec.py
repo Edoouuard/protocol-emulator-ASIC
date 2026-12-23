@@ -12,7 +12,7 @@ class Flash(Device):
         self.cpol, self.cpha = mode >> 1, mode & 1
         self.id = [z3.BitVec(f"id{i}", 1) for i in range(24)]     # unknown, bit 0 first
         self.unknown = {"id": self.id}
-        self.sck = self.cs = None
+        self.sck = self.cs = self.mosi = None
         self.got, self.sent, self.selections = [], 0, 0
         self.miso = None
 
@@ -30,6 +30,8 @@ class Flash(Device):
         sck, mosi, cs = new[1], new[2], new[3]
         if not isinstance(sck, int) or not isinstance(cs, int):
             raise Refused("the clock or the chip select depends on the input")
+        if cs != self.cs and sck != self.sck and (cs == 0 or self.selections) and self.cs is not None:
+            raise Refused("the clock and the chip select move together")
         if self.cs == 1 and cs == 0:
             self.selections += 1
             self.got, self.sent = [], 0
@@ -39,10 +41,12 @@ class Flash(Device):
                 self.answer(path)
         elif self.cs == 0 and cs == 0 and self.selections and sck != self.sck:
             if (sck != self.cpol) != bool(self.cpha):
+                if not z3.is_true(same(mosi, self.mosi)):
+                    raise Refused("MOSI moves together with the edge that samples it")
                 self.got = self.got + [mosi]        # the flash samples
             else:
                 self.answer(path)                   # the flash moves on
-        self.sck, self.cs = sck, cs
+        self.sck, self.cs, self.mosi = sck, cs, mosi
 
     def read(self, path, when):
         pins = super().read(path, when)

@@ -28,6 +28,8 @@ class Slave(Device):
         if self.broken:
             self.sda, self.scl = sda, scl
             return
+        if scl != self.scl and sda != self.sda:
+            raise Refused("SDA and SCL move together")
         if scl and self.scl and sda != self.sda:
             if self.pull != 0:
                 raise Refused("START or STOP while the device holds the line")

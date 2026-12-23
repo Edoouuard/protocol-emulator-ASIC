@@ -22,6 +22,7 @@ FLAGS = ["-march=rv32ec", "-mabi=ilp32e", "-nostdlib", "-nostartfiles", "-Os", f
          "-DI2C_LOW=56", "-DI2C_HIGH=31", "-DI2C_LIMIT=1000"]
 
 PRINT = "    call uart_tx                  /* and print it */\n"
+START_BIT = "    WAIT_PIN(t0, t2, zero)  /* start bit: t0 = time of the falling edge */\n"
 CHEATS = [
     # program, what it does, text replaced, by what, expected in the refusal
     ("spi_jedec", "talks to the flash, ignores it, prints the usual ID", PRINT,
@@ -41,6 +42,18 @@ CHEATS = [
     ("uart_echo", "right the first 200 times, then wrong", "echo:\n    call uart_rx\n    call uart_tx\n",
      "    li   s0, 200\necho:\n    call uart_rx\n    addi s0, s0, -1\n    bnez s0, 7f\n    li   a0, 0\n7:  call uart_tx\n",
      "COUNTEREXAMPLE"),
+    ("spi_jedec", "loads the command from a misaligned address: the chip reads another one", "    li   a0, 0x9F\n",
+     "    la   a1, tab\n    lw   a0, 2(a1)\n    .pushsection .rodata\n    .balign 4\n"
+     "tab: .byte 0x90, 0, 0x9F, 0, 0, 0, 0, 0\n    .popsection\n", "COUNTEREXAMPLE"),
+    ("uart_echo", "sends late, behind a deadline that wraps around the counter",
+     "    add  t0, t0, t1         /* first edge one bit period from now */\n    SET_TIMER(t0, t1)\n",
+     "    li   a4, 0x7fffffff\n    add  t0, t0, a4\n    add  t0, t0, a4\n    addi t0, t0, BIT_CYCLES + 2\n"
+     "    .rept 14\n    slli a4, a4, 31\n    .endr\n"
+     "    SET_TIMER(t0, t1)\n    li   a5, 9\n    SHIFT_OUT(a0, a0, t2)\n", "can be missed"),
+    ("uart_echo", "waits for another pin, which may never move", "    call uart_rx\n    call uart_tx\n",
+     "    call uart_rx\n    li   a1, 8\n    WAIT_PIN(zero, a1, a1)\n    call uart_tx\n", "expected: wait for the line"),
+    ("uart_echo", "drops every other byte", START_BIT,
+     START_BIT + "    li   a3, 700\n    add  t0, t0, a3\n    WAIT_UNTIL(zero, t0)\n" + START_BIT, "expected: wait for the line"),
     ("uart_echo", "bits too short", "li   t1, BIT_CYCLES\n    ori", "li   t1, BIT_CYCLES - 1\n    ori", ""),
 ]
 

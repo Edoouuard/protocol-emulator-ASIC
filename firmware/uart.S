@@ -7,7 +7,8 @@
  * many instructions run between edges.
  *
  * Calling convention: arguments/results in a0; uart_tx clobbers a0, a5,
- * t0, t1, t2; uart_rx also clobbers a4.
+ * t0, t1, t2; uart_rx also clobbers a4. A program that only prints can be
+ * built with UART_TX_ONLY, which leaves uart_rx out (54 bytes).
  */
 #include "pinv.h"
 
@@ -42,6 +43,7 @@ uart_tx:
     WAIT_TICK(zero)         /* hold the stop bit for a full period */
     ret
 
+#ifndef UART_TX_ONLY
 /* Receive a byte into a0. One fused SHIFT_IN per bit, sampled mid-bit.
  * Everything that can be computed before the start bit is, so the only
  * work between the start edge and the first sample is one add and SET_TIMER.
@@ -63,3 +65,4 @@ uart_rx:
     bnez a5, 2b
     srli a0, a0, 24
     ret
+#endif

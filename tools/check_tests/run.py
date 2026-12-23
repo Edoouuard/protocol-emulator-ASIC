@@ -75,7 +75,10 @@ LIMITS = [
     ("spi_jedec", "SPI_HALF", 12, 2, {"SPI_MODE": 3}),
     ("i2c_read", "I2C_LOW", 52, 1, {"I2C_HIGH": 31}),
     ("ws2812", "WS_PERIOD", 39, 1, {}),
+    ("jtag_idcode", "CLK_HALF", 24, 2, {"UART_TX_ONLY": 1}),
 ]
+# What each program is linked with (default: uart.S), as in firmware/Makefile.
+LIBS = {"ws2812": [], "jtag_idcode": ["uart.S", "bits.S", "hex.S"]}
 
 
 def limit_tests(tmp, checker):
@@ -84,7 +87,7 @@ def limit_tests(tmp, checker):
         for value, want in ((limit, "proven"), (limit - step, "rejected")):
             elf = f"{tmp}/limit.elf"
             defs = [f"-D{k}={v}" for k, v in {**other, setting: value}.items()]
-            libs = [] if prog == "ws2812" else [str(FW / "uart.S")]
+            libs = [str(FW / f) for f in LIBS.get(prog, ["uart.S"])]
             subprocess.run([CC, *CFLAGS, *defs, "-o", elf, str(FW / f"{prog}.S"), *libs], check=True)
             r = subprocess.run([sys.executable, checker, elf], capture_output=True, text=True)
             got = outcome(r.stdout, r.returncode)

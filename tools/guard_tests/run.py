@@ -139,7 +139,7 @@ def main():
 
     for f in sorted(PROGRAMS.glob("*.bin")):
         if not f.stem.startswith("cheat"):
-            name = next(p for p in (f.stem, f.stem.split("_mode")[0], f.stem.replace("_fast", ""))
+            name = next(p for p in (f.stem, f.stem.split("_mode")[0], f.stem.replace("_fast", ""), f.stem.replace("_wrong", ""))
                         if (ROOT / "policies" / f"{p}.json").exists())
             report(f.name, refusal(G.guard, f.read_bytes(), policy(name)), None)
     report("abstract arithmetic, 200,000 random operations", fuzz(), None)

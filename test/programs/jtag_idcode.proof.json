@@ -1,0 +1,73 @@
+{
+ "format": "pinv-proof-1",
+ "elf": "build/jtag_idcode.elf",
+ "status": "proven",
+ "image_size": 222,
+ "image_sha256": "f7bfbd00d16a0731e4386ac08106056dcb3ae36afb7056545433bf79164a764e",
+ "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "deadlines": {
+  "found": 8,
+  "analysed": 8,
+  "not_covered": 0,
+  "unreachable": 0,
+  "list": [
+   {
+    "at": "0x7a",
+    "anchor": "0x70",
+    "worst": 18,
+    "deadline": 64,
+    "declared": 64
+   },
+   {
+    "at": "0x82",
+    "anchor": "0x7a",
+    "worst": 14,
+    "deadline": 64,
+    "declared": 64
+   },
+   {
+    "at": "0x9c",
+    "anchor": "0x90",
+    "worst": 15,
+    "deadline": 16,
+    "declared": 12
+   },
+   {
+    "at": "0xa0",
+    "anchor": "0xb0",
+    "worst": 12,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xa8",
+    "anchor": "0xa0",
+    "worst": 9,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xac",
+    "anchor": "0xa8",
+    "worst": 6,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xb0",
+    "anchor": "0xac",
+    "worst": 6,
+    "deadline": 12,
+    "declared": 12
+   },
+   {
+    "at": "0xb8",
+    "anchor": "0xb0",
+    "worst": 10,
+    "deadline": 12,
+    "declared": 12
+   }
+  ]
+ },
+ "errors": []
+}

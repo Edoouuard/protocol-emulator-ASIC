@@ -34,12 +34,14 @@
         assert (!$past(overflow) || overflow);
 
         // W2. Nothing is missed: a late deadline, a timeout, a pin that is looked
-        // at or moves while a program runs is always recorded.
-        if ($past(running && ev_miss) && !(&$past(misses)))     assert (misses == $past(misses) + 16'd1);
-        if ($past(running && ev_timeout) && !(&$past(timeouts))) assert (timeouts == $past(timeouts) + 8'd1);
-        if ($past(running && ev_op) && !(&$past(ops)))          assert (ops == $past(ops) + 24'd1);
-        if ($past(running)) assert ((in_read & $past(ev_read)) == $past(ev_read));
-        if ($past(running)) assert ((out_moved & $past(level_diff)) == $past(level_diff));
+        // at or an output that moves is always recorded, also in the very cycle in
+        // which LOAD stops the program, and when the outputs go to the idle state.
+        if ($past(ev_miss) && !(&$past(misses)))     assert (misses == $past(misses) + 16'd1);
+        if ($past(ev_timeout) && !(&$past(timeouts))) assert (timeouts == $past(timeouts) + 8'd1);
+        if ($past(ev_op) && !(&$past(ops)))          assert (ops == $past(ops) + 24'd1);
+        assert ((in_read & $past(ev_read)) == $past(ev_read));
+        assert ((out_moved & $past(level_diff)) == $past(level_diff));
+        if ($past(|level_diff) && !(&$past(out_events))) assert (out_events == $past(out_events) + 24'd1);
 
         // W3. The challenge comes once, and only before any program.
         if (key_mode && !$past(key_mode)) assert (!$past(key_set) && !$past(loaded));

@@ -79,16 +79,21 @@ module pinv_witness (
             timeouts <= 8'd0;  misses <= 16'd0;    in_read <= 16'd0;
             out_moved <= 16'd0; in_moved <= 16'd0; in_events <= 16'd0;
             run_cycles <= 32'd0; ops <= 24'd0;     out_events <= 24'd0;
-        end else if (running) begin
-            if (~&run_cycles) run_cycles <= run_cycles + 32'd1;
+        end else begin
+            // Not gated by `running`: these events arrive one cycle after what they
+            // report, so the last cycle before LOAD stops the program would be lost.
+            // Outputs also move by themselves, to the idle state, when it stops.
             if (ev_op      && ~&ops)      ops      <= ops + 24'd1;
             if (ev_miss    && ~&misses)   misses   <= misses + 16'd1;
             if (ev_timeout && ~&timeouts) timeouts <= timeouts + 8'd1;
             if (|level_diff && ~&out_events) out_events <= out_events + 24'd1;
-            if (|in_diff    && ~&in_events)  in_events  <= in_events + 16'd1;
             in_read   <= in_read   | ev_read;
             out_moved <= out_moved | level_diff;
-            in_moved  <= in_moved  | in_diff;
+            if (running) begin
+                if (~&run_cycles) run_cycles <= run_cycles + 32'd1;
+                if (|in_diff    && ~&in_events)  in_events  <= in_events + 16'd1;
+                in_moved <= in_moved | in_diff;
+            end
         end
     end
 

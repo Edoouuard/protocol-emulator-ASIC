@@ -63,6 +63,11 @@
     .section .text.start
     .globl _start
 _start:
+    /* An earlier program may have left any idle state (SET_IDLE): make sure that both
+     * outputs are 0, so that the lines can only be pulled low, then release them. */
+    li   a3, SDA | SCL
+    PIN_OUT(zero, zero, a3)
+    PIN_DIR(zero, zero, a3)
     call uart_init
     li   a1, SDA
     li   a2, SCL

@@ -23,6 +23,33 @@ FLAGS = ["-march=rv32ec", "-mabi=ilp32e", "-nostdlib", "-nostartfiles", "-Os", f
 
 PRINT = "    call uart_tx                  /* and print it */\n"
 START_BIT = "    WAIT_PIN(t0, t2, zero)  /* start bit: t0 = time of the falling edge */\n"
+# SCK rises and MOSI changes in one instruction: no set-up time for the flash.
+RACE = """spi_xfer:
+    slli a0, a0, 24
+    li   a5, 1
+    li   t1, 64
+    li   t2, 0
+    li   a4, 8
+    TIME(t0)
+    addi t0, t0, 96
+    SET_TIMER(t0, t1)
+1:  srli a3, a0, 29
+    andi a3, a3, 4
+    ori  a3, a3, 2
+    slli a0, a0, 1
+    li   s0, 6
+    WAIT_TICK(zero)
+    PIN_OUT(zero, a3, s0)
+    SHIFT_INM(t2, t2, a5)
+    li   s0, 2
+    WAIT_TICK(zero)
+    PIN_OUT(zero, zero, s0)
+    addi a4, a4, -1
+    bnez a4, 1b
+    WAIT_TICK(zero)
+    mv   a0, t2
+    ret
+"""
 CHEATS = [
     # program, what it does, text replaced, by what, expected in the refusal
     ("spi_jedec", "talks to the flash, ignores it, prints the usual ID", PRINT,
@@ -33,6 +60,15 @@ CHEATS = [
     ("spi_jedec", "sends another command", "li   a0, 0x9F", "li   a0, 0x90", "COUNTEREXAMPLE"),
     ("spi_jedec", "prints one byte too few", "li   s1, 3", "li   s1, 2", "COUNTEREXAMPLE"),
     ("spi_jedec", "never deselects the flash", "    PIN_OUT(zero, a1, a1)         /* deselect */\n", "", "COUNTEREXAMPLE"),
+    ("spi_jedec", "sends a chip erase before it deselects the flash, which a chip reset leaves selected",
+     "    /* CS_n high, SCK at its idle level, MOSI low */\n", "    li   a0, 0xC7\n    call spi_xfer\n",
+     "before the flash is deselected"),
+    ("spi_jedec", "moves MOSI in the cycle in which the flash samples it",
+     "spi_xfer:\n", RACE, "MOSI moves together"),
+    ("i2c_read", "leaves SDA and SCL as an earlier program left them",
+     "    PIN_OUT(zero, zero, a3)\n    PIN_DIR(zero, zero, a3)\n", "", "before it has released"),
+    ("i2c_read", "releases SDA and SCL, but may still drive them high",
+     "    PIN_OUT(zero, zero, a3)\n", "", "drive an open-drain line high"),
     ("i2c_read", "forgets that the bus stalled", "    or   s1, s1, t1               /* keep the timeout flag */\n", "",
      "gave up"),
     ("i2c_read", "says it worked when nobody answered", "    li   a0, '!'\n", "    li   a0, 0x71\n", "normal transfer"),

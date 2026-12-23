@@ -556,6 +556,27 @@ async def test_i2c_bus_stall(dut):
 
 
 @cocotb.test()
+async def test_i2c_after_idle_state(dut):
+    """An earlier program left SDA and SCL high and enabled (SET.IDLE survives a reload).
+    The next one must take them low before it uses them, and never drive them high."""
+    await reset(dut)
+    program = bytes.fromhex("93020030"          # li t0, 0x300
+                            "0bE0520a" "01a0")  # SET_IDLE(zero, t0, t0); j .
+    await load_program(dut, program)
+    await ClockCycles(dut.clk, 100)
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, 20)
+    assert int(dut.uio_out.value) & int(dut.uio_oe.value) & 3 == 3, "the idle state is not there"
+    set_ui_bit(dut, LOAD, 0)
+    await load_program(dut, proven_image("i2c_read"))
+    await ClockCycles(dut.clk, 60)              # its first two instructions are done
+    for _ in range(20000):
+        await RisingEdge(dut.clk)
+        high = int(dut.uio_out.value) & int(dut.uio_oe.value) & 3
+        assert not high, f"open-drain lines driven high: {high:#x}"
+
+
+@cocotb.test()
 async def test_lock(dut):
     """Security: once the program has executed LOCK, the LOAD pin is ignored:
     the program can neither be replaced nor stopped from outside."""

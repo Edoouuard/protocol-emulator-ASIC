@@ -16,6 +16,10 @@ class Flash(Device):
         self.got, self.sent, self.selections = [], 0, 0
         self.miso = None
 
+    def begin(self, levels):
+        super().begin(levels)
+        self.sck = levels[1]
+
     def answer(self, path):
         """The next bit on MISO: the ID, but only after the right command."""
         n, self.sent = self.sent, self.sent + 1
@@ -28,9 +32,17 @@ class Flash(Device):
 
     def moved(self, path, new):
         sck, mosi, cs = new[1], new[2], new[3]
+        if self.cs is None:                         # not deselected yet: after a reset CS_n is
+            if isinstance(cs, int) and cs == 1:     # low, so a clock here would be a command
+                self.cs = cs
+            elif not z3.is_true(same(sck, self.sck)):
+                raise Refused("the clock moves before the flash is deselected")
+            self.sck = sck
+            if self.cs is None:
+                return
         if not isinstance(sck, int) or not isinstance(cs, int):
             raise Refused("the clock or the chip select depends on the input")
-        if cs != self.cs and sck != self.sck and (cs == 0 or self.selections) and self.cs is not None:
+        if cs != self.cs and sck != self.sck:
             raise Refused("the clock and the chip select move together")
         if self.cs == 1 and cs == 0:
             self.selections += 1

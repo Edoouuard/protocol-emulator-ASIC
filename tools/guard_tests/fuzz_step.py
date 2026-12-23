@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import pinv_guard as G                                      # noqa: E402
 from pinv_prove import Device, Path, Refused, norm, word    # noqa: E402
 
-ALL = '{"outputs": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15], "open_drain": [], "bounded_waits": false, "may_lock": true}'
+ALL = '{"outputs": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15], "open_drain": [], "limited_wait_pin": false, "may_lock": true}'
 SPECIAL = (0, 1, 2, 3, 31, 0x1F0, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xFFFFFFFE)
 
 
@@ -66,7 +66,7 @@ def compare(case, line):
     guard, ok = G.Guard(mem, G.load_policy(ALL)), [False, False]
     guard.code, guard.used = set(), 0
     try:
-        after = guard.step((at, ()), [G.const(v) for v in regs] + [G.const(0)])
+        after = guard.step((at, ()), [G.const(v) for v in regs] + [G.const(0), G.TOP])
         ok[0] = True
         if chip and after:                                  # an endless `j .` has no successor
             if len(after) != 1:
@@ -87,6 +87,7 @@ def compare(case, line):
         pass
     # pinv_prove, on the same values
     p = Path(mem, Device(64))
+    p.out, p.oe = [0] * 16, [0] * 8                        # the test starts from a chip reset
     p.regs, p.pc, p.size = list(regs), at, at + (4 if h & 3 == 3 else 2)
     try:
         live = p.run_step()

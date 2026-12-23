@@ -40,9 +40,9 @@ def line(r, n, depth):
         return r.choice([f"PIN_IN({a})", f"TIME({a})", f"andi {a}, {b}, {1 << r.randrange(5)}"])
     if k == 10:                                             # table in the image, and memory after it
         s = r.choice(["b", "bu", "h", "hu", "w"])
-        return f"l{s} {a}, {r.choice([r.randrange(4, 36), r.randrange(0x1D0, 0x200)])}(zero)"
+        return f"l{s} {a}, {r.choice([r.randrange(12, 44), r.randrange(0x1D0, 0x200)])}(zero)"
     if k == 11:
-        at = r.choice([r.randrange(4, 36), r.randrange(0x1D0, 0x1FC), r.randrange(-40, -4)])
+        at = r.choice([r.randrange(12, 44), r.randrange(0x1D0, 0x1FC), r.randrange(-40, -4)])
         return f"s{r.choice('bhw')} {a}, {at}(zero)"
     if k == 12:
         return f"li {a}, {1 << r.choice([8, 9, r.randrange(16)])}\n    {r.choice(['PIN_OUT', 'PIN_DIR'])}({r.choice([b, 'zero'])}, {c}, {a})"
@@ -64,7 +64,8 @@ def line(r, n, depth):
 
 
 def program(r, n):
-    s = [f"B{n}:", f"    j C{n}", "    .balign 4", "    .word " + ", ".join(str(r.getrandbits(32)) for _ in range(8))]
+    s = [f"B{n}:", "    .option push\n    .option norvc\n    li a0, -256",      # open-drain pins low first, or not
+         f"    PIN_OUT(zero, zero, {r.choice(['a0'] * 12 + ['a1', 'zero'])})\n    .option pop", f"    j C{n}", "    .balign 4", "    .word " + ", ".join(str(r.getrandbits(32)) for _ in range(8))]
     out, used = [f"C{n}:"], set()
     for i in range(r.randrange(6, 16)):
         x = line(r, f"{n}_{i}_", 2)
@@ -107,13 +108,13 @@ def run(count, seed, say=print):
                 f"{int.from_bytes(memory[k:k + 4], 'little'):08x}" for k in range(0, 512, 4)))
         subprocess.run(["iverilog", "-g2012", "-o", tmp / "sim", ROOT / "tools" / "guard_tests" / "trace_tb.v",
                         *sorted((ROOT / "src").glob("*.v"))], check=True)
-        log = subprocess.run(["vvp", tmp / "sim", f"+dir={tmp}", f"+count={count}", f"+seed={seed}"],
+        log = subprocess.run(["vvp", tmp / "sim", f"+dir={tmp}", f"+count={count}", f"+seed={seed}", "+idle"],
                              capture_output=True, text=True, check=True).stdout
     runs = log.split("N ")[1:]
     assert len(runs) == count
     for n, (image, text) in enumerate(zip(todo, runs)):
         policy = {"outputs": list(range(16)), "open_drain": r.choice([[], [8], [9], [8, 9], [12]]),
-                  "bounded_waits": r.random() < .5, "may_lock": False}
+                  "limited_wait_pin": r.random() < .5, "may_lock": False}
         guard = G.Guard(image, G.load_policy(json.dumps(policy)))
         try:
             _, used = guard.prove()
@@ -125,17 +126,30 @@ def run(count, seed, say=print):
         at = {}
         for (pc, _), s in guard.states.items():
             at.setdefault(pc, []).append(s)
-        why = None
+        why = first = None
+        stopped, low, ran = False, 0, 0                             # open-drain pins that must be low by now
         for x in text.splitlines()[1:]:
             f = x.split()
-            if f[0] == "P":
+            if f[0] == "S":
+                stopped, low, ran = True, 0, 0
+            elif f[0] == "P":
                 out, oe = int(f[1], 16), int(f[2], 16)
-                if (out | oe << 8) & ~used:
-                    why = f"pins {out:#x}/{oe:#x}, foreseen {used:#x}"
-                elif out & oe << 8 & guard.drain:
-                    why = f"an open-drain pin is driven high: {out:#x}/{oe:#x}"
+                first = first or (out, oe)                  # left by an earlier program
+                other = (out ^ first[0] | (oe ^ first[1]) << 8) & ~used
+                if other and stopped and not (out | oe << 8) & other:
+                    first = first[0] & out, first[1] & oe   # SET_IDLE puts the other pins back to 0
+                elif other:
+                    why = f"pins {first} -> {(out, oe)}, foreseen {used:#x}"
+                elif out & low:
+                    why = f"an open-drain pin rises: {out:#x}/{oe:#x}"
             elif f[0] == "I":
                 steps += 1
+                stopped, low, ran = False, guard.drain, ran + 1
+                if ran < 4:                                 # the first two, then a jump, for which they must be low
+                    for s in at.get(int(f[1], 16), []):
+                        low &= s[G.LOW][0]
+                if out & low:
+                    why = f"an open-drain pin is high: {out:#x}"
                 pc, regs = int(f[1], 16), [0] + [int(v, 16) for v in f[3:]] + [int(f[2], 16)]
                 known = [s[:G.LIMIT] + ((s[G.LIMIT][0] & 0xFFFFFF, s[G.LIMIT][1] & 0xFFFFFF),) for s in at.get(pc, [])]
                 if not inside(regs, known):

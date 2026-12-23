@@ -269,11 +269,14 @@ class Path:
         self.size = len(image)
         self.regs = [0] + [self.fresh(f"x{i}") for i in range(1, 16)]   # not reset by the chip
         self.pc = 0
-        self.out, self.oe = [0] * 16, [0] * 8
+        # Not known either: SET_IDLE of an earlier program survives a reload.
+        self.out = [self.fresh(f"out{i}", 1) for i in range(16)]
+        self.oe = [self.fresh(f"oe{i}", 1) for i in range(8)]
         self.deadline, self.step, self.limit = 0, 0, 0
         self.gave_up = 0                                         # the sticky flag of the unit
         self.cond = []                                           # what this path assumes
         self.dev = device
+        device.begin(self.levels())
         self.steps = 0
 
     @classmethod
@@ -305,11 +308,11 @@ class Path:
         return x
 
     def levels(self):
-        """What the chip drives: outputs, then uio pins (None = released)."""
+        """What the chip drives: outputs, then uio pins (None = released, "?" = the program
+        has not set the direction yet, or it depends on the input)."""
         up = []
         for v, e in zip(self.out[8:], self.oe):
-            self.known(e, "a pin direction")
-            up.append(v if e else None)
+            up.append("?" if not isinstance(e, int) else v if e else None)
         return self.out[:7] + [None] + up       # uo[7] belongs to the witness
 
     def load(self, addr, n):
@@ -459,6 +462,11 @@ class Device:
         d.__dict__.update({k: v[:] if isinstance(v, list) else v for k, v in self.__dict__.items()})
         return d
 
+    def begin(self, levels):
+        """The levels before the first instruction, left by the chip reset or by an
+        earlier program: unknown bits."""
+        self.level = levels[0]
+
     # ---- to override
     def moved(self, path, new):
         pass
@@ -480,8 +488,8 @@ class Device:
         self.moved(path, new)
 
     def last(self, tx):
-        before, self.level = getattr(self, "level", 0), tx
-        return not (isinstance(tx, int) and tx == before)
+        before, self.level = self.level, tx
+        return not z3.is_true(same(tx, before))
 
     def tx(self, b, when):
         self.level = b

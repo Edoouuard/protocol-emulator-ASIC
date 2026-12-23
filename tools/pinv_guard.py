@@ -8,8 +8,15 @@ a small policy file (policies/*.json) that a person writes and reads:
 
     {"outputs": [0, 1, 2, 3],     the only pins it may ever write or enable
      "open_drain": [],            of these, pins it may pull low but never drive high
-     "bounded_waits": true,       every WAIT_PIN must have a limit
+     "limited_wait_pin": true,    every WAIT_PIN instruction runs with a limit (SET_LIMIT)
      "may_lock": false}           it may not lock the chip
+
+limited_wait_pin says nothing of a loop that reads a pin again and again, nor of a
+WAIT_UNTIL far away. Before the first write, a pin keeps the level that the chip reset
+(0) or SET_IDLE of an earlier program left. So a program with open_drain pins must first
+write them all low, before any jump and any other PinV instruction. SET_IDLE sets all
+pins at once: at the next reload, those not in outputs go back to the reset state (0,
+not enabled), never to another one.
 
 Pins: 0-7 = uo_out, 8-15 = uio. All four keys are required, no other is accepted.
 
@@ -31,8 +38,8 @@ import sys
 from pinv_prove import ALU, BR, LD, M32, MEM, ST, Refused, decode, signed, touched
 
 TOP = (0, 0)                        # (mask of known bits, their values)
-KEYS = {"outputs", "open_drain", "bounded_waits", "may_lock"}
-LIMIT = 16                          # slot of the WAIT_PIN limit, after the 16 registers
+KEYS = {"outputs", "open_drain", "limited_wait_pin", "may_lock"}
+LIMIT, LOW = 16, 17                 # after the 16 registers: the WAIT_PIN limit, the open-drain outputs known to be low
 
 
 def const(v):
@@ -105,7 +112,7 @@ def load_policy(text):
     for k in ("outputs", "open_drain"):
         if not isinstance(p[k], list) or any(type(i) is not int or not 0 <= i <= 15 for i in p[k]):
             raise Refused(f"policy: {k} is a list of pins from 0 to 15")
-    for k in ("bounded_waits", "may_lock"):
+    for k in ("limited_wait_pin", "may_lock"):
         if type(p[k]) is not bool:
             raise Refused(f"policy: {k} is true or false")
     if any(i < 8 for i in p["open_drain"]) or not set(p["open_drain"]) <= set(p["outputs"]):
@@ -136,7 +143,7 @@ class Guard:
 
     def fixpoint(self):
         # A state is kept for each place and each chain of callers.
-        states = {(0, ()): (const(0),) + (TOP,) * 15 + (const(0),)}
+        states = {(0, ()): (const(0),) + (TOP,) * 15 + (const(0), TOP)}
         todo = [(0, ())]
         while todo:
             key = todo.pop()
@@ -161,6 +168,13 @@ class Guard:
             self.no(pc, f"can drive open-drain pin(s) {pins(high)} high")
         self.used |= mask
 
+    def drained(self, pc, r):
+        """Nothing but straight code runs before the open-drain outputs are written low."""
+        left = self.drain & ~r[LOW][0]
+        if left:
+            self.no(pc, f"open-drain pin(s) {pins(left)} may still be high, from an earlier program: "
+                        "write them low first")
+
     def step(self, key, r):
         pc, calls = key
         size = len(self.image)
@@ -179,6 +193,8 @@ class Guard:
             self.no(pc, "the last instruction is cut")
         self.code.update(range(pc, pc + n))
         a, b, val, nxt = r[rs1], r[rs2], TOP, pc + n
+        if op in BR.values() or op.startswith("jal") or op.isupper() and op != "PIN_OUT":
+            self.drained(pc, r)
 
         if op in BR.values():
             t = taken(op, a, b)
@@ -231,6 +247,8 @@ class Guard:
             val = alu(op, a, b)
         elif op == "PIN_OUT":
             self.writes(pc, may(b) & 0xFFFF, may(a))
+            # Bits surely written, with 0. They stay low: no write can raise a drain pin.
+            r[LOW] = r[LOW][0] | b[1] & a[0] & ~a[1] & self.drain, 0
         elif op == "PIN_DIR":
             self.writes(pc, may(b) & 0xFF00, 0, "sets the direction of")
         elif op in ("SHIFT_OUT", "SHIFT_OUTM", "PULSE", "PULSEM"):
@@ -247,7 +265,7 @@ class Guard:
         elif op == "SET_LIMIT":
             r[LIMIT] = val = a
         elif op == "WAIT_PIN":
-            if self.policy["bounded_waits"] and not r[LIMIT][1] & 0xFFFFFF:
+            if self.policy["limited_wait_pin"] and not r[LIMIT][1] & 0xFFFFFF:
                 self.no(pc, "waits for a pin without a limit")
         elif op == "LOCK":
             if not self.policy["may_lock"]:

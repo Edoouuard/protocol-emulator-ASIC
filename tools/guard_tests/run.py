@@ -31,6 +31,10 @@ TRAPS = [
      "uo[5], which the policy does not allow", True),
     ("i2c_read", "drives SDA high against the device", "    SET_LIMIT(a0)\n",
      "    SET_LIMIT(a0)\n    PIN_OUT(zero, a1, a1)\n", "open-drain pin(s) uio[0] high", None),
+    ("i2c_read", "does not clear what an earlier program left on SDA and SCL", "    PIN_OUT(zero, zero, a3)\n", "",
+     "write them low first", None),
+    ("i2c_read", "clears it only after a jump", "    PIN_OUT(zero, zero, a3)\n    PIN_DIR(zero, zero, a3)\n    call uart_init\n",
+     "    call uart_init\n    PIN_OUT(zero, zero, a3)\n    PIN_DIR(zero, zero, a3)\n", "write them low first", None),
     ("i2c_read", "waits for ever on a dead bus", "    SET_LIMIT(a0)\n", "", "without a limit", None),
     ("uart_echo", "locks the chip when it receives a secret letter", "    call uart_rx\n    call uart_tx\n",
      "    call uart_rx\n    li   a1, 'q'\n    bne  a0, a1, 7f\n    LOCK\n7:  call uart_tx\n", "lock the chip", True),
@@ -72,7 +76,7 @@ spot: c.j  end
     .balign 4
 new:""" + HIDDEN + "1:  j 1b\n    .rept 8\n    c.j  .\n    .endr\n", "outside the program"),
 ]
-GOOD = '{"outputs": [0], "open_drain": [], "bounded_waits": false, "may_lock": false}'
+GOOD = '{"outputs": [0], "open_drain": [], "limited_wait_pin": false, "may_lock": false}'
 BAD_POLICIES = [
     ("a missing rule", GOOD.replace(', "may_lock": false', "")),
     ("a misspelt rule", GOOD.replace("may_lock", "maylock")),

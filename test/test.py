@@ -1017,3 +1017,45 @@ async def test_witness_locked_and_late(dut):
     dut._log.info(f"witness: late program: {bad}")
     # LOAD restarts the program: one miss per run, at least one so far
     assert any("deadline(s) missed" in b for b in bad), (bad, f)
+
+
+@cocotb.test()
+async def test_witness_last_cycle(dut):
+    """Witness: nothing escapes it at the moment LOAD stops a program. LOAD is
+    raised around the cycle in which the program moves uo[0], and the idle state
+    then moves uo[1]: the facts must agree with what was seen on the pins."""
+    words = lambda *w: b"".join(x.to_bytes(4, "little") for x in w)
+    # x6 = 1; x7 = 2; SET_IDLE x7; PIN_OUT x6, x6; loop
+    mover = words(0x00100313, 0x00200393, 0x0A03E00B, 0x0063000B, 0x0000006F)
+    quiet = words(0x0000006F)
+    one_cycle = 0
+    await reset(dut)
+    for delay in range(17, 21):
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 5)
+        dut.rst_n.value = 1
+        await ClockCycles(dut.clk, 5)
+        pins = dut.uo_out
+        seen = dict(moved=0, events=0, last=int(pins.value) & 0x7F, high=0)
+
+        async def watch():
+            while True:
+                await RisingEdge(dut.clk)
+                now = int(pins.value) & 0x7F
+                seen["high"] += now & 1
+                seen["moved"] |= now ^ seen["last"]
+                seen["events"] += now != seen["last"]
+                seen["last"] = now
+
+        watcher = cocotb.start_soon(watch())
+        await load_program(dut, mover)
+        await ClockCycles(dut.clk, delay)
+        await load_program(dut, quiet)          # stops the program: it never runs again
+        await ClockCycles(dut.clk, RECEIPT_CYCLES)  # end of the receipt of the first load
+        f = pinv_receipt.parse((await ask_receipt(dut))[:pinv_receipt.FACTS])
+        watcher.cancel()
+        assert (f["moved"], f["out_events"]) == (seen["moved"], seen["events"]), (delay, f, seen)
+        one_cycle += seen["high"] == 1
+        dut._log.info(f"witness: LOAD after {delay} cycles: pins moved {seen['moved']:#x}, "
+                      f"uo[0] high for {seen['high']} cycles")
+    assert one_cycle, "no delay hit the last cycle: the test proves nothing"

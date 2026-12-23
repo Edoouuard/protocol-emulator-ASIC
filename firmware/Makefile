@@ -9,8 +9,9 @@
 # Settings (clock cycles, so they depend on the chip clock):
 #   BIT_CYCLES  UART bit period = clock / baud        (default 347 = 40 MHz / 115200)
 #   SPI_MODE    0-3                                   (default 0)
-#   SPI_HALF    half SCK period                       (default 80; the checker proves >= 77)
-#   I2C_Q       quarter SCL period                    (default 94: about 100 kHz at 40 MHz)
+#   SPI_HALF    half SCK period                       (default 20 = 1 MHz at 40 MHz; the checker proves >= 12)
+#   I2C_FAST    1 = fast mode, 400 kHz at 40 MHz      (default 0: standard mode, 100 kHz)
+#   I2C_LOW, I2C_HIGH   SCL low and high times         (set by I2C_FAST; see i2c_read.S)
 
 PREFIX  ?= riscv64-unknown-elf-
 CC      := $(PREFIX)gcc
@@ -19,10 +20,17 @@ OBJDUMP := $(PREFIX)objdump
 
 BIT_CYCLES ?= 347
 SPI_MODE   ?= 0
-SPI_HALF   ?= 80
-I2C_Q      ?= 94
+SPI_HALF   ?= 20
+I2C_FAST   ?= 0
+ifeq ($(I2C_FAST),1)
+I2C_LOW    ?= 56
+I2C_HIGH   ?= 31
+else
+I2C_LOW    ?= 200
+I2C_HIGH   ?= 187
+endif
 
-DEFS   := -DBIT_CYCLES=$(BIT_CYCLES) -DSPI_MODE=$(SPI_MODE) -DSPI_HALF=$(SPI_HALF) -DI2C_Q=$(I2C_Q) $(EXTRA)
+DEFS   := -DBIT_CYCLES=$(BIT_CYCLES) -DSPI_MODE=$(SPI_MODE) -DSPI_HALF=$(SPI_HALF) -DI2C_LOW=$(I2C_LOW) -DI2C_HIGH=$(I2C_HIGH) $(EXTRA)
 CFLAGS := -march=rv32ec -mabi=ilp32e -nostdlib -nostartfiles -Os -I. -T link.ld $(DEFS)
 
 PROGRAMS := uart_echo spi_jedec i2c_read ws2812 spi_firewall

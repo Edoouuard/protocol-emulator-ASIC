@@ -22,8 +22,8 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 | Template configured (8x4, top module) | ✅ |
 | PicoRV32 integrated, pin/timing unit, SPI program loader | ✅ |
 | UART TX + RX echo demo, cycle-exact in simulation | ✅ |
-| SPI master demo (JEDEC ID read), modes 0-3 | ✅ |
-| I2C master demo (register read, repeated START, clock stretching, NACK) | ✅ |
+| SPI master demo (JEDEC ID read), modes 0-3, up to 1.67 MHz | ✅ |
+| I2C master demo, 100 and 400 kHz (register read, repeated START, clock stretching, NACK) | ✅ |
 | Static timing proof of every program (`pinv_check`), validated on the RTL | ✅ |
 | Formal proof of the pin/timing unit, loader and top level (SymbiYosys) | ✅ |
 | Fused timer/shift instructions: UART 2.4× faster (proven 18 cycles per bit, was 44) | ✅ |
@@ -62,6 +62,7 @@ Requires Icarus Verilog. The repository includes a dev container (GitHub Codespa
 
 ```bash
 make -C firmware BIT_CYCLES=347   # e.g. 40 MHz / 115200 baud
+make -C firmware I2C_FAST=1       # I2C at 400 kHz
 ```
 
 Each program is linked, then checked by `tools/pinv_check.py`; the binary is only produced if every deadline is proven, with a proof certificate (`build/<name>.proof.json`, SHA-256 of the image). Deadlines are computed from the code; `PINV_BUDGET(cycles)` is an assertion the checker verifies (see `firmware/pinv.h`). The checker's own tests: `python3 tools/check_tests/run.py`.
@@ -74,7 +75,7 @@ Requires `riscv64-unknown-elf-gcc` (any RISC-V GNU toolchain with RV32E support)
 
 ## Tools
 
-AI tools are used during development; how they are used will be documented in the write-up, as the competition rules require.
+AI tools are used during development; how they are used is documented in the [write-up](docs/writeup.md#ai-tools), as the competition rules require.
 
 ## Resources
 

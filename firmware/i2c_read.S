@@ -13,16 +13,21 @@
  * low forever cannot hang the chip. The transaction then completes in bounded
  * time and the program prints '#' instead of the value.
  *
- * I2C_Q = a quarter of an SCL period, in clock cycles. Measured in
- * simulation: SCL high = 2*I2C_Q + about 14 cycles; SCL low is at least
- * about 77 cycles (code time).  I2C_Q = 94 gives about 100 kHz at 40 MHz;
- * the smallest setting the timing checker proves is I2C_Q = 54
- * (about 160 kHz at 40 MHz).
+ * I2C_LOW and I2C_HIGH are the SCL low and high times, in clock cycles. One
+ * clock lasts I2C_LOW + I2C_HIGH + 14 cycles: the high time starts when the
+ * chip sees SCL high, through its input synchroniser. The rise time of the
+ * bus comes on top, so a slow bus only makes the clock slower.
+ *
+ *   default               200 / 187    99.8 kHz at 40 MHz (standard mode)
+ *   make I2C_FAST=1        56 / 31     396 kHz at 40 MHz (fast mode)
  */
 #include "pinv.h"
 
-#ifndef I2C_Q
-#define I2C_Q 94
+#ifndef I2C_LOW
+#define I2C_LOW 200
+#endif
+#ifndef I2C_HIGH
+#define I2C_HIGH 187
 #endif
 #ifndef I2C_ADDR
 #define I2C_ADDR 0x68
@@ -37,65 +42,56 @@
 #define SDA 0x100
 #define SCL 0x200
 
-/* Wait for the next quarter-period deadline. */
-.macro TICK n=1
-    .rept \n
-    add  s0, s0, s1
-    .endr
-    WAIT_UNTIL(zero, s0)
+/* Registers kept by every I2C routine:
+ *   a1 = SDA mask   a2 = SCL mask   a3 = I2C_HIGH   a4 = I2C_LOW
+ *   t0 = time of the last bus event (the timing anchor) */
+
+/* Wait until `time` cycles (a register) after the last event. */
+.macro AFTER time
+    add  t0, t0, \time
+    WAIT_UNTIL(zero, t0)
 .endm
-.macro SDA_LOW
-    li   a1, SDA
-    PIN_DIR(zero, a1, a1)
-.endm
-.macro SDA_REL
-    li   a1, SDA
-    PIN_DIR(zero, zero, a1)
-.endm
-.macro SCL_LOW
-    li   a1, SCL
-    PIN_DIR(zero, a1, a1)
-.endm
-/* Release SCL, wait until it is high, re-anchor the deadline on that edge. */
+#define SDA_LOW  PIN_DIR(zero, a1, a1)
+#define SDA_REL  PIN_DIR(zero, zero, a1)
+#define SCL_LOW  PIN_DIR(zero, a2, a2)
+/* Release SCL and wait until it is high: that moment is the new anchor. */
 .macro SCL_REL
-    li   a1, SCL
-    PIN_DIR(zero, zero, a1)
-    WAIT_PIN(s0, a1, a1)
-.endm
-/* Start a new timing anchor now; the next TICK is one quarter period later. */
-.macro ANCHOR
-    TIME(s0)
+    PIN_DIR(zero, zero, a2)
+    WAIT_PIN(t0, a2, a2)
 .endm
 
     .section .text.start
     .globl _start
 _start:
     call uart_init
-    li   s1, I2C_Q
+    li   a1, SDA
+    li   a2, SCL
+    li   a3, I2C_HIGH
+    li   a4, I2C_LOW
     li   a0, I2C_LIMIT
     SET_LIMIT(a0)
     PIN_IN(zero)                  /* clear the timeout flag */
 
     call i2c_start
-    li   a0, (I2C_ADDR << 1) | 0  /* address + write */
-    call i2c_write
-    bnez a0, nack
-    li   a0, I2C_REG              /* register pointer */
-    call i2c_write
-    bnez a0, nack
+    li   a0, ((I2C_ADDR << 1) | 0) << 1 | 1   /* address + write, ACK slot released */
+    call i2c_xfer
+    bnez a5, nack
+    li   a0, (I2C_REG << 1) | 1               /* register pointer */
+    call i2c_xfer
+    bnez a5, nack
     call i2c_rstart
-    li   a0, (I2C_ADDR << 1) | 1  /* address + read */
-    call i2c_write
-    bnez a0, nack
-    li   a0, 1                    /* last byte: answer with NACK */
-    call i2c_read
-    mv   a2, a0
+    li   a0, ((I2C_ADDR << 1) | 1) << 1 | 1   /* address + read */
+    call i2c_xfer
+    bnez a5, nack
+    li   a0, (0xFF << 1) | 1                  /* read: release SDA; last byte: NACK */
+    call i2c_xfer
+    mv   s0, a0
     call i2c_stop
     PIN_IN(a0)                    /* did any wait on SCL give up? */
     li   a1, PIN_TIMED_OUT
     and  a0, a0, a1
     bnez a0, stuck
-    mv   a0, a2
+    mv   a0, s0
     call uart_tx
     j    done
 stuck:
@@ -115,91 +111,75 @@ done:
 
 /* START: SDA falls while SCL is high. Bus assumed idle (both released). */
 i2c_start:
-    PINV_BUDGET(I2C_Q)
-    ANCHOR
-    TICK
+    PINV_BUDGET(I2C_HIGH)
+    TIME(t0)
+    AFTER a4                      /* bus free time */
     SDA_LOW
-    TICK 2
+    AFTER a3                      /* hold time of START */
     SCL_LOW
     ret
 
-/* Repeated START, from SCL low after an ACK. */
+/* Repeated START, from SCL low after an ACK. SDA is already released. */
 i2c_rstart:
-    PINV_BUDGET(I2C_Q)
-    ANCHOR
-    TICK
-    SDA_REL
-    TICK
+    PINV_BUDGET(I2C_HIGH)
+    TIME(t0)
+    AFTER a4
     SCL_REL
-    TICK
+    AFTER a4                      /* set-up time (as long as a low, in standard mode) */
     SDA_LOW
-    TICK
+    AFTER a3
     SCL_LOW
     ret
 
 /* STOP: SDA rises while SCL is high. Called with SCL low. */
 i2c_stop:
-    PINV_BUDGET(I2C_Q)
-    ANCHOR
-    TICK
+    PINV_BUDGET(I2C_HIGH)
     SDA_LOW
-    TICK
+    TIME(t0)
+    AFTER a4
     SCL_REL
-    TICK 2
+    AFTER a3
     SDA_REL
     ret
 
 /*
- * One SCL clock. a3 = SDA level to present (1 = release, 0 = drive low).
- * Returns a3 = SDA sampled while SCL is high. Called with SCL low and a
- * valid anchor in s0. Return address in t1 (so callers keep ra).
+ * One byte on the bus, in both directions at once: 9 clocks, MSB first.
+ *
+ * a0 = 9 bits to present on SDA (1 = release, 0 = drive low):
+ *        write a byte:   (byte << 1) | 1     the device answers in the last bit
+ *        read a byte:    (0xFF << 1) | nack  the device sends the first 8
+ * Returns a0 = the 8 bits seen on SDA, a5 = the 9th (0 = ACK, 1 = NACK).
+ * Called with SCL low; leaves SCL low and SDA released.
+ * Clobbers t0, t1, t2.
+ *
+ * The bits are kept inverted (1 = drive low) and shifted so that the current
+ * one is always at the SDA position: PIN_DIR takes it as it is.
+ *
+ * Aligned, so the clock period does not depend on where the linker puts it
+ * (a 32-bit instruction costs one more cycle when it is misaligned).
  */
-i2c_bit:
-    PINV_BUDGET(I2C_Q)
-    TICK                          /* middle of SCL low: change SDA */
-    xori a3, a3, 1                /* level 0 -> output enable 1 */
-    slli a3, a3, 8
-    li   a1, SDA
-    PIN_DIR(zero, a3, a1)
-    TICK
+    .balign 4
+i2c_xfer:
+    PINV_BUDGET(I2C_HIGH)
+    not  a0, a0
+    li   t2, 0
+    li   a5, 9
+    TIME(t0)
+    PIN_DIR(zero, a0, a1)         /* first bit */
+1:  AFTER a4                      /* end of the low time */
     SCL_REL
-    PIN_IN(a3)
-    srli a3, a3, 8
-    andi a3, a3, 1
-    TICK 2
+    PIN_IN(t1)                    /* sample SDA */
+    AFTER a3                      /* end of the high time */
     SCL_LOW
-    jr   t1
-
-/* Write the byte in a0. Returns a0 = 0 on ACK, 1 on NACK. Called with SCL low. */
-i2c_write:
-    PINV_BUDGET(I2C_Q)
-    ANCHOR
-    li   a5, 8
-1:  srli a3, a0, 7
-    andi a3, a3, 1
-    jal  t1, i2c_bit
     slli a0, a0, 1
+    PIN_DIR(zero, a0, a1)         /* next bit, about 0.3 us after SCL falls;
+                                     after the last one, zeros: SDA released */
+    and  t1, t1, a1
+    slli t2, t2, 1
+    or   t2, t2, t1
     addi a5, a5, -1
     bnez a5, 1b
-    li   a3, 1                    /* 9th clock: release SDA, read ACK */
-    jal  t1, i2c_bit
-    mv   a0, a3
-    ret
-
-/* Read a byte into a0. Argument a0 = 1 to answer NACK (last byte), 0 for ACK. */
-i2c_read:
-    PINV_BUDGET(I2C_Q)
-    mv   t2, a0
-    ANCHOR
-    li   a4, 0
-    li   a5, 8
-1:  li   a3, 1                    /* release SDA, let the device drive it */
-    jal  t1, i2c_bit
-    slli a4, a4, 1
-    or   a4, a4, a3
-    addi a5, a5, -1
-    bnez a5, 1b
-    mv   a3, t2                   /* 9th clock: ACK (0) or NACK (1) */
-    jal  t1, i2c_bit
-    mv   a0, a4
+    srli t2, t2, 8                /* SDA position -> bit 0 */
+    andi a5, t2, 1
+    srli a0, t2, 1
     ret

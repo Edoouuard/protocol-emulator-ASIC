@@ -34,8 +34,10 @@ Each program reads the cycle counter (`TIME`), runs 16 copies of one instruction
 |---|---|---|---|
 | UART (`SHIFT_OUT`/`SHIFT_IN`) | 18 cycles per bit | no deadline missed | missed by 1 cycle, at the instruction the checker pointed to |
 | UART (separate `WAIT_UNTIL` + `PIN_OUT`, earlier version) | 44 cycles per bit | no deadline missed | missed |
-| SPI (mode 0) | 77 cycles per half period | no deadline missed | missed |
-| I2C | 54 cycles per quarter period | no deadline missed | missed |
+| SPI (mode 0, first driver) | 77 cycles per half period | no deadline missed | missed |
+| I2C (first driver) | 54 cycles per quarter period | no deadline missed | missed |
+
+The SPI and I2C drivers have been rewritten since; their current limits (12 cycles per half period, 52 cycles of SCL low) are checked by `tools/check_tests/run.py`.
 
 Per deadline, the worst segment the RTL showed equals the checker's prediction (UART: 30, 28 and 44 cycles; SPI and I2C: predicted lateness 29 and 22 cycles at the old settings, measured 29 and 22).
 

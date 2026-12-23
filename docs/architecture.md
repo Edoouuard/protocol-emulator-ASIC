@@ -83,9 +83,11 @@ The firmware build runs it on every program: if a deadline can be missed, no bin
 
 `tools/check_tests/` holds programs built to fool a checker: a computed jump into slow code, a return with an offset, a clobbered return register, a wrong link register, code that runs off the end, a budget that lies, a deadline loaded from memory, a timer started without an anchor, a store that overwrites the code, a program with no deadline. Each must be refused (or reported as making no claim). The first version of the checker accepted nine of the ten; the current one refuses all of them.
 
-What it found on the demos: the SPI demo asked for 48-cycle half periods, but one path through the bit loop takes 77 cycles. SPI is clocked by the master, so the tests still passed, at a slower SCK than requested. The default is now 80.
+What it found on the demos: the SPI demo asked for 48-cycle half periods, but one path through the bit loop takes 77 cycles. SPI is clocked by the master, so the tests still passed, at a slower SCK than requested. That driver has since been rewritten around `SHIFT_OUTM`: its slowest segment is one instruction, 6 cycles.
 
-Validation on the RTL: at the smallest budget the checker proves for each demo, the simulation shows no missed deadline; one cycle less, it shows a miss. On 600 random programs (`tools/timing/fuzz_cost.py`), the processor never took more cycles than predicted, and straight-line code without a register shift is predicted exactly. Details in `tools/timing/README.md`.
+The limits quoted in this document are tested: CI proves each demo at its limit and checks that one step below is refused (`tools/check_tests/run.py`).
+
+Validation on the RTL: at the smallest budget the checker proves for the UART, SPI and I2C demos (first versions), the simulation shows no missed deadline; one cycle less, it shows a miss. On 600 random programs (`tools/timing/fuzz_cost.py`), the processor never took more cycles than predicted, and straight-line code without a register shift is predicted exactly. Details in `tools/timing/README.md`.
 
 Scope and assumptions: the cost model holds for PinV's configuration (single-cycle memory, no interrupts) and is validated on the RTL, not proven; `WAIT_PIN` waits for an input and has no deadline; indirect calls, computed jumps and stack-saved return addresses are refused, which is stricter than needed but sound.
 
@@ -131,10 +133,10 @@ All five are in `firmware/` and are tested end to end in `test/test.py` against 
 | Program | Pins | What it does | Measured in simulation |
 |---|---|---|---|
 | `uart_echo.S` | TX `uo[0]`, RX `ui[0]` | prints `Hello`, then echoes | timing proven for ≥ 18 cycles per bit (~2.2 Mbaud at 40 MHz), with `SHIFT_OUT`/`SHIFT_IN`; 44 cycles with the separate `WAIT_UNTIL` + `PIN_OUT` version |
-| `spi_jedec.S` | SCK `uo[1]`, MOSI `uo[2]`, CS_n `uo[3]`, MISO `ui[1]` | reads a flash JEDEC ID (0x9F), prints it | modes 0-3; timing proven for `SPI_HALF` ≥ 77 (~260 kHz at 40 MHz) |
+| `spi_jedec.S` | SCK `uo[1]`, MOSI `uo[2]`, CS_n `uo[3]`, MISO `ui[1]` | reads a flash JEDEC ID (0x9F), prints it | modes 0-3; four fused instructions per bit, with SCK sent as a bit stream; every SCK half period exact to the cycle; timing proven for `SPI_HALF` ≥ 12 (~1.67 MHz at 40 MHz), default 20 (1 MHz) |
 | `ws2812.S` | DIN `uo[1]` | drives 4 WS2812 RGB LEDs, rotates the colours every frame | one `PULSEM` per bit; every pulse 16 or 32 cycles and every period 50 cycles, exact to the cycle; timing proven for a period ≥ 39 cycles |
 | `spi_firewall.S` | host SCK/MOSI/CS_n `ui[2..4]`, MISO `uo[4]`; flash SCK/MOSI/CS_n `uo[1..3]`, MISO `ui[1]`; log TX `uo[0]` | SPI bus firewall between a host and its flash: reads pass, writes and erases are dropped and logged | host SCK half period ≥ 600 cycles (33 kHz at 40 MHz): the opcode is checked, then replayed to the flash |
-| `i2c_read.S` | SDA `uio[0]`, SCL `uio[1]` (open drain) | reads one register with repeated START, prints it; prints `!` on NACK | clock stretching handled; timing proven for `I2C_Q` ≥ 54 (~160 kHz at 40 MHz); default ~100 kHz |
+| `i2c_read.S` | SDA `uio[0]`, SCL `uio[1]` (open drain) | reads one register with repeated START, prints it; prints `!` on NACK | clock stretching handled; standard mode 99.8 kHz (default) and fast mode 396 kHz (`I2C_FAST=1`), bus times checked against the I2C specification; timing proven for `I2C_LOW` ≥ 52 with `I2C_HIGH` = 31 |
 
 I2C uses `PIN_DIR` for open drain: the output value stays 0 and the pin is either driven low (output enabled) or released (input), with external pull-ups. After releasing SCL the program waits with `WAIT_PIN` until the line is actually high, which handles clock stretching, and re-anchors its deadlines on that moment.
 
@@ -152,13 +154,11 @@ When LOAD is low, `ui_in[5]` and `ui_in[6]` are ordinary inputs again. After a r
 - Single-threaded: one protocol loop at a time; the UART echo cannot receive while transmitting.
 - Outputs reset to 0 after a chip reset, so an active-low chip select is asserted until the program runs. `SET_IDLE` fixes it for every reload after the first.
 - The SPI firewall mirrors the bus in software: the host clock is limited to about 33 kHz at 40 MHz.
-- I2C fast mode (400 kHz) is not reached at 40 MHz (about 160 kHz with proven timing); the bit loop needs optimising.
 - One pulse in flight at a time: `PULSE` drives one pin per bit.
 - First GDS run (50 MHz target): full layout completed at about 43% utilisation, but setup timing failed post-route in the slow corner (1.08 V, 125 °C), after about 5,200 hold buffers were inserted, mostly around the flip-flop memory. Target lowered to 40 MHz (`CLOCK_PERIOD` = 25 ns in `src/config.json`, which sets the timing constraint; `clock_hz` in `info.yaml` is documentation only). A latch-based memory would cut area, run time and hold fixing.
 
 ## Roadmap
 
 1. Latch-based memory: less area, fewer hold buffers, a shorter flow.
-2. I2C 400 kHz.
-3. `riscv-formal` on the PicoRV32 configuration, and equivalence between the RTL and the netlist.
-4. A hardware fast path for the SPI firewall.
+2. `riscv-formal` on the PicoRV32 configuration, and equivalence between the RTL and the netlist.
+3. A hardware fast path for the SPI firewall.

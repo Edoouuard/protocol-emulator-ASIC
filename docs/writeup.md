@@ -13,8 +13,8 @@ Most protocol emulators get their timing from testing. PinV gets it from proof. 
 | Core | PicoRV32, RV32EC, unmodified |
 | Memory | 512 bytes of program and data |
 | Protocols demonstrated | UART, SPI modes 0-3, I2C, WS2812 LEDs, an SPI bus firewall |
-| Programs | 119 to 472 bytes each, in assembly |
-| Tests | 13 end-to-end tests, RTL and gate level |
+| Programs | 119 to 380 bytes each, in assembly |
+| Tests | 15 end-to-end tests, RTL and gate level |
 | Formal proofs | pin/timing unit, non-interference, loader, top level |
 | Mutation check | 15 injected bugs, 15 caught with a counterexample |
 | Timing checker | 10 programs built to fool it, 10 refused |
@@ -73,12 +73,14 @@ The fused instructions matter for speed. A UART bit went from 44 cycles to 18: o
 ## Flexibility: protocols as programs
 
 | Program | What it does | Proven speed at 40 MHz |
-|---|---|---|---|
+|---|---|---|
 | `uart_echo.S` | UART TX and RX, echo | 18 cycles per bit minimum, about 2.2 Mbaud |
-| `spi_jedec.S` | SPI master, modes 0-3, reads a flash ID | half period ≥ 77 cycles, about 260 kHz |
-| `i2c_read.S` | I2C master, repeated START, clock stretching, NACK, stuck-bus timeout | about 160 kHz |
+| `spi_jedec.S` | SPI master, modes 0-3, reads a flash ID | half period ≥ 12 cycles, about 1.67 MHz |
+| `i2c_read.S` | I2C master, repeated START, clock stretching, NACK, stuck-bus timeout | 100 kHz and 400 kHz modes (396 kHz measured in simulation) |
 | `ws2812.S` | 4 RGB LEDs, colours rotate | bit period ≥ 39 cycles; WS2812 needs 50 |
 | `spi_firewall.S` | SPI bus firewall between a host and its flash | host clock ≤ 33 kHz |
+
+The SPI and I2C drivers got much faster after the layout was finished, with no change to the chip. The first SPI driver computed each clock edge in software and stopped at 260 kHz. The current one treats the clock as data: a register holds the SCK levels and `SHIFT_OUTM` sends them, interleaved with the data bits. That is four instructions per bit, six times faster, and the clock mode is just a different constant. The first I2C driver stopped below 160 kHz. The current one sends and receives nine bits with a single loop and reaches fast mode.
 
 The firewall came after the design was done, and needed no hardware change. WS2812 needed one new instruction, `PULSE`, which serves every pulse-width code, not just this one; the demo itself is 128 bytes. That is the test of flexibility I care about: a new protocol is a new program, not a new chip.
 
@@ -98,13 +100,13 @@ I verified PinV in four layers. Each layer checks something the others cannot.
 4. It reports the deadlines found, analysed and not covered, and says `PROVEN` only if at least one was analysed and nothing was refused.
 5. It proves the exact bytes that will be loaded, refuses any store that could overwrite them, and writes a certificate with their SHA-256. Nothing is loaded without it.
 
-The cost model comes from the RTL. I generated benchmark programs for every instruction class, ran them in simulation and measured them (`tools/timing/`). Then I validated the whole model on each demo: at the smallest budget the checker accepts, the simulation shows no missed deadline. One cycle less, it shows a miss.
+The cost model comes from the RTL. I generated benchmark programs for every instruction class, ran them in simulation and measured them (`tools/timing/`). Then I validated the model on the UART, SPI and I2C demos: at the smallest budget the checker accepts, the simulation shows no missed deadline. One cycle less, it shows a miss.
 
 The model is the one part of the chain that is measured, not proven. So I test it hard. A generator writes random programs: random code between an anchor and a deadline, with every instruction class, branches, calls and misaligned code. Each one runs on the RTL and records how many cycles it really took. On 600 programs, the processor never took more cycles than the checker predicted. On straight-line code without a register shift, the prediction is exact, to the cycle, every time. CI runs 150 new random programs on every push.
 
 The firmware build runs the checker. If a deadline can be missed, no binary is produced.
 
-It found a real bug on day one. The SPI demo asked for 48-cycle half periods. One path through the bit loop takes 77. SPI is clocked by the master, so the tests still passed, at a slower clock than requested. Tests could not see it. The checker did.
+It found a real bug on day one. The SPI demo asked for 48-cycle half periods. One path through the bit loop takes 77. SPI is clocked by the master, so the tests still passed, at a slower clock than requested. Tests could not see it. The checker did. (That driver has since been rewritten; its slowest segment is now one instruction, 6 cycles.)
 
 The checker had holes of its own. A review showed that the first version trusted the budget the programmer declared instead of the deadline the code computed, took any indirect jump for a return, ignored jumps outside the program, and printed `PROVEN` even when it had checked nothing. I wrote ten programs that each exploit one hole (`tools/check_tests/`). The first version accepted nine of them. The current one refuses all ten, and CI runs them on every commit. The demos still pass with the same worst cases as before, so the RTL calibration still holds.
 
@@ -130,7 +132,7 @@ This caught a bug in a proof. One of my properties was always true: in Verilog, 
 
 ### 4. End-to-end tests, at RTL and gate level
 
-Thirteen cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash. A monitor fails any test where a deadline is missed. The same tests run on the gate-level netlist in CI.
+Fifteen cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
 
 ### What each layer caught
 
@@ -170,7 +172,7 @@ One flow bug is worth sharing. After a small RTL change, placement failed on a s
 
 - Single-threaded: one protocol at a time.
 - 512 bytes: enough for assembly, tight for C.
-- I2C reaches about 160 kHz, not 400 kHz.
+- I2C fast mode runs at 396 kHz with an ideal bus. The clock waits for SCL to rise, so a real bus with slow edges runs a little slower.
 - The SPI firewall mirrors the bus in software, so the host clock stays below 33 kHz.
 - `PULSE` drives one pulse at a time.
 

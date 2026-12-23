@@ -5,8 +5,8 @@
  *
  * Pins: SCK = uo_out[1], MOSI = uo_out[2], CS_n = uo_out[3], MISO = ui_in[1].
  * SPI_MODE (0-3) selects clock polarity and phase at build time.
- * SPI_HALF = half an SCK period, in clock cycles. The timing checker proves
- * every edge on time for SPI_HALF >= 77 (about 260 kHz at 40 MHz).
+ * SPI_HALF = half an SCK period, in clock cycles (even). The timing checker
+ * proves every edge on time for SPI_HALF >= 12 (1.67 MHz at 40 MHz).
  */
 #include "pinv.h"
 
@@ -14,7 +14,7 @@
 #define SPI_MODE 0
 #endif
 #ifndef SPI_HALF
-#define SPI_HALF 80
+#define SPI_HALF 20
 #endif
 
 #define CPOL ((SPI_MODE >> 1) & 1)
@@ -24,7 +24,11 @@
 #define MOSI_BIT 4
 #define CS_BIT   8
 #define SCK_IDLE   (CPOL * SCK_BIT)
-#define SCK_ACTIVE ((1 - CPOL) * SCK_BIT)
+/* SCK levels for one byte, MSB first: active, idle, active, idle... */
+#define SCK_WAVE   (0xAAAA0000 - CPOL * 0x55550000)
+#define SCK_PIN  1      /* uo_out[1] */
+#define MOSI_PIN 2      /* uo_out[2] */
+#define MISO_PIN 1      /* ui_in[1]: same number as SCK, so one register does both */
 
     .section .text.start
     .globl _start
@@ -52,61 +56,41 @@ _start:
 /*
  * Full-duplex transfer of one byte, MSB first.
  * a0 = byte to send, returns the byte received in a0.
- * Clobbers a1, a3, a4, a5, t0, t1.
+ * Clobbers a3, a4, a5, t0, t1, t2.
+ *
+ * Four fused instructions per bit, a quarter of an SCK period apart. SCK is
+ * just another bit stream: a register holds its levels and SHIFT_OUTM sends
+ * them, so the clock mode is data. The loop is unrolled: nothing runs between
+ * two edges, and the slowest path is one instruction.
  */
+    .balign 4                     /* 32-bit instructions: 6 cycles when aligned */
 spi_xfer:
-    PINV_BUDGET(SPI_HALF)
-    li   t1, SPI_HALF
-    li   a5, 8
-    li   a4, 0
+    PINV_BUDGET(SPI_HALF / 2)
+    .option push
+    .option norvc
+    slli a0, a0, 24               /* first bit to send in bit 31 */
+    li   a3, SCK_WAVE
+    li   a4, MOSI_PIN
+    li   a5, SCK_PIN
+    li   t1, SPI_HALF / 2
+    li   t2, 0                    /* bits received */
     TIME(t0)
-    add  t0, t0, t1               /* first edge half a period from now */
-3:  srli a3, a0, 7
-    andi a3, a3, 1
-    slli a3, a3, 2                /* MOSI position */
+    addi t0, t0, 32               /* first slot once the set-up below is done */
+    SET_TIMER(t0, t1)
+    .rept 8
 #if CPHA == 0
-    /* Data changes with SCK at idle (trailing edge of the previous bit)... */
-    ori  a3, a3, SCK_IDLE
-    li   a1, SCK_BIT | MOSI_BIT
-    WAIT_UNTIL(zero, t0)
-    PIN_OUT(zero, a3, a1)
-    add  t0, t0, t1
-    /* ...and is sampled on the leading edge. */
-    li   a3, SCK_ACTIVE
-    li   a1, SCK_BIT
-    WAIT_UNTIL(zero, t0)
-    PIN_OUT(zero, a3, a1)
-    PIN_IN(a3)
-    add  t0, t0, t1
+    SHIFT_OUTM(a0, a0, a4)        /* MOSI, while SCK is idle */
+    SHIFT_OUTM(a3, a3, a5)        /* leading edge: the device samples */
+    SHIFT_INM(t2, t2, a5)         /* MISO */
+    SHIFT_OUTM(a3, a3, a5)        /* trailing edge: the device moves on */
 #else
-    /* Data changes on the leading edge... */
-    ori  a3, a3, SCK_ACTIVE
-    li   a1, SCK_BIT | MOSI_BIT
-    WAIT_UNTIL(zero, t0)
-    PIN_OUT(zero, a3, a1)
-    add  t0, t0, t1
-    /* ...and is sampled on the trailing edge. */
-    li   a3, SCK_IDLE
-    li   a1, SCK_BIT
-    WAIT_UNTIL(zero, t0)
-    PIN_OUT(zero, a3, a1)
-    PIN_IN(a3)
-    add  t0, t0, t1
+    SHIFT_OUTM(a3, a3, a5)        /* leading edge: the device moves on */
+    SHIFT_OUTM(a0, a0, a4)        /* MOSI */
+    SHIFT_OUTM(a3, a3, a5)        /* trailing edge: the device samples */
+    SHIFT_INM(t2, t2, a5)         /* MISO */
 #endif
-    srli a3, a3, 1                /* MISO = ui_in[1] */
-    andi a3, a3, 1
-    slli a4, a4, 1
-    or   a4, a4, a3
-    slli a0, a0, 1
-    addi a5, a5, -1
-    bnez a5, 3b
-#if CPHA == 0
-    li   a3, SCK_IDLE             /* final trailing edge */
-    li   a1, SCK_BIT
-    WAIT_UNTIL(zero, t0)
-    PIN_OUT(zero, a3, a1)
-    add  t0, t0, t1
-#endif
-    WAIT_UNTIL(zero, t0)
-    mv   a0, a4
+    .endr
+    WAIT_TICK(zero)
+    mv   a0, t2
+    .option pop
     ret

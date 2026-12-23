@@ -15,9 +15,10 @@ build() {   # name  program  make-arguments...
 build uart_echo        uart_echo    BIT_CYCLES=64
 build uart_echo_locked uart_echo    BIT_CYCLES=64 EXTRA=-DPINV_LOCKED
 for m in 0 1 2 3; do
-build spi_jedec_mode$m spi_jedec    BIT_CYCLES=64 SPI_HALF=80 SPI_MODE=$m
+build spi_jedec_mode$m spi_jedec    BIT_CYCLES=64 SPI_HALF=12 SPI_MODE=$m
 done
-build i2c_read         i2c_read     BIT_CYCLES=64 I2C_Q=60 EXTRA=-DI2C_LIMIT=1000
+build i2c_read         i2c_read     BIT_CYCLES=64 EXTRA=-DI2C_LIMIT=1000
+build i2c_read_fast    i2c_read     BIT_CYCLES=64 I2C_FAST=1 EXTRA=-DI2C_LIMIT=1000
 build ws2812           ws2812
 build spi_firewall     spi_firewall BIT_CYCLES=64
 rm -rf build

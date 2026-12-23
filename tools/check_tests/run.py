@@ -65,6 +65,34 @@ def cert_tests(tmp, checker):
     return fails
 
 
+# The limits quoted in the documentation: the checker must prove each demo at
+# this setting and refuse it one step below. (program, setting, limit, step, other settings)
+LIMITS = [
+    ("uart_echo", "BIT_CYCLES", 18, 1, {}),
+    ("spi_jedec", "SPI_HALF", 12, 2, {"SPI_MODE": 0}),
+    ("spi_jedec", "SPI_HALF", 12, 2, {"SPI_MODE": 1}),
+    ("spi_jedec", "SPI_HALF", 12, 2, {"SPI_MODE": 2}),
+    ("spi_jedec", "SPI_HALF", 12, 2, {"SPI_MODE": 3}),
+    ("i2c_read", "I2C_LOW", 52, 1, {"I2C_HIGH": 31}),
+    ("ws2812", "WS_PERIOD", 39, 1, {}),
+]
+
+
+def limit_tests(tmp, checker):
+    fails = 0
+    for prog, setting, limit, step, other in LIMITS:
+        for value, want in ((limit, "proven"), (limit - step, "rejected")):
+            elf = f"{tmp}/limit.elf"
+            defs = [f"-D{k}={v}" for k, v in {**other, setting: value}.items()]
+            libs = [] if prog == "ws2812" else [str(FW / "uart.S")]
+            subprocess.run([CC, *CFLAGS, *defs, "-o", elf, str(FW / f"{prog}.S"), *libs], check=True)
+            r = subprocess.run([sys.executable, checker, elf], capture_output=True, text=True)
+            got = outcome(r.stdout, r.returncode)
+            fails += got != want
+            print(f"{'ok  ' if got == want else 'FAIL'} limit: {prog} {' '.join(defs)} expected {want}, got {got}")
+    return fails
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--checker", default=str(HERE.parent / "pinv_check.py"))
@@ -85,6 +113,7 @@ def main():
             if not ok or a.verbose:
                 print("     " + r.stdout.strip().replace("\n", "\n     ") + r.stderr.strip())
         failures += cert_tests(tmp, a.checker)
+        failures += limit_tests(tmp, a.checker)
     print(f"{failures} failure(s)")
     sys.exit(1 if failures else 0)
 

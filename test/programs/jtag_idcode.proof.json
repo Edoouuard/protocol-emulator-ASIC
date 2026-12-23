@@ -3,7 +3,7 @@
  "elf": "build/jtag_idcode.elf",
  "status": "proven",
  "image_size": 222,
- "image_sha256": "f7bfbd00d16a0731e4386ac08106056dcb3ae36afb7056545433bf79164a764e",
+ "image_sha256": "3d9b3fbd1239e84c859fb77bc7f2b321692fb87f830935c5c323fc4558a22921",
  "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
  "deadlines": {
   "found": 8,
@@ -29,7 +29,7 @@
     "at": "0x9c",
     "anchor": "0x90",
     "worst": 15,
-    "deadline": 16,
+    "deadline": 24,
     "declared": 12
    },
    {

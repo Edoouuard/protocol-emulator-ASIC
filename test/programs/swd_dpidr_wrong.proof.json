@@ -3,7 +3,7 @@
  "elf": "build/swd_dpidr.elf",
  "status": "proven",
  "image_size": 294,
- "image_sha256": "7917b1531eb4bab6692f99dcd6a75d4d1bd525c0e61199f5f12e502743fdd9fe",
+ "image_sha256": "0c3b97f50ee2368e9ee474d7a89bda07b084f74ac6506af3046d7d24b74fd420",
  "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
  "deadlines": {
   "found": 8,
@@ -29,7 +29,7 @@
     "at": "0xe4",
     "anchor": "0xd8",
     "worst": 15,
-    "deadline": 16,
+    "deadline": 24,
     "declared": 12
    },
    {

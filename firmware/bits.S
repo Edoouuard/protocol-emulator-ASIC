@@ -35,7 +35,7 @@ clk_bits:
     li   t1, CLK_HALF / 2
     li   t2, 1                      /* clock pin number, and a 1 to drive on it */
     TIME(t0)
-    addi t0, t0, 16
+    addi t0, t0, 12 + CLK_HALF / 2
     SET_TIMER(t0, t1)
     WAIT_TICK(zero)                 /* the loop always starts from a met deadline */
 1:  SHIFT_OUT(a0, a0, a2)

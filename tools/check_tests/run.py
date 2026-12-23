@@ -76,10 +76,12 @@ LIMITS = [
     ("i2c_read", "I2C_LOW", 52, 1, {"I2C_HIGH": 31}),
     ("ws2812", "WS_PERIOD", 39, 1, {}),
     ("jtag_idcode", "CLK_HALF", 24, 2, {"UART_TX_ONLY": 1}),
+    ("swd_dpidr", "CLK_HALF", 24, 2, {"UART_TX_ONLY": 1}),
     ("can_send", "CAN_BIT", 80, 4, {}),
 ]
 # What each program is linked with (default: uart.S), as in firmware/Makefile.
-LIBS = {"ws2812": [], "can_send": [], "jtag_idcode": ["uart.S", "bits.S", "hex.S"]}
+LIBS = {"ws2812": [], "can_send": [], "jtag_idcode": ["uart.S", "bits.S", "hex.S"],
+        "swd_dpidr": ["uart.S", "bits.S", "hex.S"]}
 
 
 def limit_tests(tmp, checker):

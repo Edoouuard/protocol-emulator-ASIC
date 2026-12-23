@@ -37,7 +37,7 @@ endif
 DEFS   := -DBIT_CYCLES=$(BIT_CYCLES) -DSPI_MODE=$(SPI_MODE) -DSPI_HALF=$(SPI_HALF) -DCLK_HALF=$(CLK_HALF) -DCAN_BIT=$(CAN_BIT) -DI2C_LOW=$(I2C_LOW) -DI2C_HIGH=$(I2C_HIGH) $(EXTRA)
 CFLAGS := -march=rv32ec -mabi=ilp32e -nostdlib -nostartfiles -Os -I. -T link.ld $(DEFS)
 
-PROGRAMS := uart_echo spi_jedec i2c_read ws2812 spi_firewall jtag_idcode can_send
+PROGRAMS := uart_echo spi_jedec i2c_read ws2812 spi_firewall jtag_idcode swd_dpidr can_send
 
 all: $(PROGRAMS:%=build/%.bin)
 
@@ -45,8 +45,8 @@ all: $(PROGRAMS:%=build/%.bin)
 LIBS = uart.S
 build/ws2812.elf build/can_send.elf: LIBS =
 # These only print: uart_rx is left out.
-build/jtag_idcode.elf: LIBS = uart.S bits.S hex.S
-build/jtag_idcode.elf: CFLAGS += -DUART_TX_ONLY
+build/jtag_idcode.elf build/swd_dpidr.elf: LIBS = uart.S bits.S hex.S
+build/jtag_idcode.elf build/swd_dpidr.elf: CFLAGS += -DUART_TX_ONLY
 
 build/%.elf: %.S uart.S bits.S hex.S pinv.h link.ld
 	@mkdir -p build

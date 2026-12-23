@@ -175,6 +175,162 @@ async def test_jtag_wrong(dut):
 
 
 # ---------------------------------------------------------------------------
+# SWD: an ARM debug port (ADIv5) that starts in JTAG
+# ---------------------------------------------------------------------------
+
+class SwdPort:
+    """SWCLK = uo[1], SWDIO = uio[0]. The port samples SWDIO on the rising edges
+    and also changes it there. It answers nothing before a switch to SWD and a
+    line reset, and the first access must be a read of DPIDR."""
+
+    def __init__(self, dut, dpidr, present=True, flip=0, ack=0b001):
+        self.dut, self.dpidr, self.present, self.flip, self.ack = dut, dpidr, present, flip, ack
+        self.log = []
+        self.clocks, self.shortest = 0, 1 << 30
+        dut.sda_dev_low.value = 0
+        cocotb.start_soon(self._run())
+
+    async def _run(self):
+        dut = self.dut
+        prev, cycle, moved, rose, edge = None, 0, -1000, -1000, None
+        self.ones, self.history, self.swd, self.state = 0, [], False, "off"
+        self.driving, self.answer = False, []
+        while True:
+            await RisingEdge(dut.clk)
+            cycle += 1
+            try:
+                clk = int(dut.uo_out.value) >> 1 & 1
+                host, line = int(dut.uio_oe.value) & 1, int(dut.sda_bus.value)
+                value = host and line           # what the host does with the line
+            except ValueError:
+                continue
+            expect(not (host and self.driving), "both sides drive SWDIO")
+            if prev is None:
+                prev = (clk, host, value)
+                continue
+            pclk, phost, pvalue = prev
+            prev = (clk, host, value)
+            if (host, value) != (phost, pvalue):
+                expect(cycle - rose >= SWD_HALF, "SWDIO changed too soon after SWCLK rose")
+                moved = cycle
+            if clk == pclk:
+                continue
+            if edge is not None:
+                self.shortest = min(self.shortest, cycle - edge)
+            edge = cycle
+            if clk:
+                rose = cycle
+                if not self.driving:
+                    expect(cycle - moved >= SWD_HALF // 2, "SWDIO changed too close to the rise of SWCLK")
+                self.clocks += 1
+                self.rising(line, host)
+
+    def rising(self, bit, host):
+        self.ones = self.ones + 1 if bit else 0
+        self.history = (self.history + [bit])[-16:]
+        if not self.present:
+            return
+        if not self.swd:
+            # 16 bits, LSB first, after a line reset of the JTAG side
+            word = sum(b << i for i, b in enumerate(self.history))
+            if self.ones == 50:
+                self.state = "reset"
+            elif self.state == "reset" and len(self.history) == 16 and word == 0xE79E:
+                self.swd, self.state, self.ones = True, "off", 0
+                self.log.append("SWD")
+            return
+        if self.ones == 50 and not self.driving:
+            self.state = "reset"
+            self.log.append("line reset")
+        elif self.state == "reset":
+            if not bit:
+                self.state, self.lows = "idle", 1
+        elif self.state == "idle":
+            if not bit:
+                self.lows += 1
+            elif self.lows >= 2:
+                self.state, self.request = "request", [1]
+            else:
+                self.state = "off"
+        elif self.state == "request":
+            self.request.append(bit)
+            if len(self.request) == 8:
+                start, ap, read, a2, a3, parity, stop, park = self.request
+                self.log.append(("AP" if ap else "DP", "read" if read else "write", a2 << 2 | a3 << 3))
+                good = parity == ap ^ read ^ a2 ^ a3 and not stop and park
+                self.state = "turnaround" if good and self.request[:5] == [1, 0, 1, 0, 0] else "off"
+        elif self.state == "turnaround":
+            expect(not host, "the host still drives SWDIO after the turnaround")
+            data = [self.dpidr >> i & 1 for i in range(32)]
+            parity = sum(data) & 1
+            self.answer = [self.ack >> i & 1 for i in range(3)]
+            if self.ack == 0b001:
+                self.answer += data + [parity]
+                if self.flip:
+                    self.answer[self.flip] ^= 1
+            self.driving, self.state = True, "answer"
+            self.drive(self.answer.pop(0))
+        elif self.state == "turnaround back":
+            expect(not host, "the host drives SWDIO during the turnaround")
+            self.state, self.lows = "idle", 0
+        elif self.state == "answer":
+            if self.answer:
+                self.drive(self.answer.pop(0))
+            else:
+                self.driving, self.state = False, "turnaround back"
+                self.drive(1)               # released: the pull-up
+                self.log.append("done")
+
+    def drive(self, level):
+        self.dut.sda_dev_low.value = 1 - level
+
+
+SWD_HALF = 24       # CLK_HALF of the test images
+
+
+async def run_swd(dut, image, expected, **port):
+    await reset(dut)
+    rec = EdgeRecorder(dut, 0)
+    dev = SwdPort(dut, **port)
+    mon = DeadlineMonitor(dut)
+    await load_program(dut, proven_image(image))
+    await ClockCycles(dut.clk, 200 * 2 * SWD_HALF + 10 * BYTE + 4000)
+    text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+    dut._log.info(f"SWD port {dev.log}, {dev.clocks} clocks, UART {text!r}")
+    expect(text == expected, f"printed {text!r}, expected {expected!r}")
+    if dev.present and dev.ack == 1:
+        expect(dev.log == ["SWD", "line reset", ("DP", "read", 0), "done"], f"unexpected sequence {dev.log}")
+        expect(dev.lows >= 8, "the port needs 8 idle clocks to complete the access")
+    expect(dev.shortest == SWD_HALF, f"half SWCLK period {dev.shortest}")
+    expect(not mon.misses, f"missed deadlines: {mon.misses}")
+
+
+@cocotb.test()
+@cocotb.parametrize(dpidr=[0x2BA01477, 0x0BC11477, 0x80000001])
+async def test_swd_dpidr(dut, dpidr):
+    """SWD: switch from JTAG, line reset, read DPIDR (both parities)."""
+    await run_swd(dut, "swd_dpidr", b"%08X\n" % dpidr, dpidr=dpidr)
+
+
+@cocotb.test()
+@cocotb.parametrize((
+    ("expected", "port"),
+    [(b"!7", dict(present=False)),              # nothing connected: the pull-up
+     (b"!4", dict(ack=0b100)),                  # FAULT
+     (b"P", dict(flip=3)),                      # first data bit wrong
+     (b"P", dict(flip=35))]))                    # parity bit wrong
+async def test_swd_errors(dut, expected, port):
+    """SWD: no port, a FAULT and parity errors are reported, never an identifier."""
+    await run_swd(dut, "swd_dpidr", expected, dpidr=0x2BA01477, **port)
+
+
+@cocotb.test()
+async def test_swd_wrong(dut):
+    """SWD, wrong build: it sends the switch from SWD to JTAG (0xE73C) instead."""
+    await refused(run_swd, dut, "swd_dpidr_wrong", b"2BA01477\n", dpidr=0x2BA01477, why="printed b'!7'")
+
+
+# ---------------------------------------------------------------------------
 # CAN 2.0A: a bus with one or more nodes that follow the Bosch specification
 # ---------------------------------------------------------------------------
 

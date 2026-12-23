@@ -1059,3 +1059,62 @@ async def test_witness_last_cycle(dut):
         dut._log.info(f"witness: LOAD after {delay} cycles: pins moved {seen['moved']:#x}, "
                       f"uo[0] high for {seen['high']} cycles")
     assert one_cycle, "no delay hit the last cycle: the test proves nothing"
+
+
+async def load_fast(dut, image, low, lead=1):
+    """A load at the fastest clock the loader sees (SCK = clk/2), much faster than
+    documented, that starts `low` cycles after the end of the one before."""
+    set_ui_bit(dut, SCK, 0)
+    set_ui_bit(dut, LOAD, 0)
+    await ClockCycles(dut.clk, low)
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, lead)
+    for byte in image:
+        for i in range(7, -1, -1):
+            set_ui_bit(dut, SCK, 0)
+            set_ui_bit(dut, MOSI, (byte >> i) & 1)
+            await ClockCycles(dut.clk, 1)
+            set_ui_bit(dut, SCK, 1)
+            await ClockCycles(dut.clk, 1)
+    set_ui_bit(dut, SCK, 0)
+
+
+@cocotb.test()
+async def test_witness_order(dut):
+    """Witness: loads that follow each other too fast. The receipt between two loads
+    must cover the first and not the second, or say that bytes were lost: otherwise
+    the author could trade the first byte of the second load for a false fact."""
+    first, second = bytes(range(1, 9)), b"\x6F"
+    await reset(dut)
+    lost = 0
+    for low in (1, 4, 8, 12, 16):
+        dut.rst_n.value = 0
+        set_ui_bit(dut, LOAD, 0)
+        set_ui_bit(dut, SCK, 0)
+        await ClockCycles(dut.clk, 5)
+        dut.rst_n.value = 1
+        await ClockCycles(dut.clk, 5)
+        await load_challenge(dut, CHALLENGE)
+        # The receipt of the first load is over before its last byte is sent.
+        r = cocotb.start_soon(read_receipt(dut))
+        await load_fast(dut, first[:-1], 4, lead=64)
+        log = [("receipt", await r), ("load", first)]
+        for i in range(7, -1, -1):
+            set_ui_bit(dut, SCK, 0)
+            set_ui_bit(dut, MOSI, (first[-1] >> i) & 1)
+            await ClockCycles(dut.clk, 1)
+            set_ui_bit(dut, SCK, 1)
+            await ClockCycles(dut.clk, 1)
+        r = cocotb.start_soon(read_receipt(dut))
+        await load_fast(dut, second, low)
+        set_ui_bit(dut, LOAD, 0)
+        log += [("receipt", await r), ("load", second), ("receipt", await ask_receipt(dut))]
+        middle, last = (pinv_receipt.parse(log[i][1][:pinv_receipt.FACTS]) for i in (2, 4))
+        w = pinv_receipt.Witness(CHALLENGE)
+        tags = [w.load(d) if kind == "load" else w.receipt(d[:24]) == d[24:] for kind, d in log]
+        dut._log.info(f"witness: LOAD low {low} cycles: tags {tags[0::2]}, bytes lost: {last['overflow']}")
+        assert last["loads"] == 2 and (middle["loads"] == 1 or middle["overflow"]), (low, middle, last)
+        assert tags[2], f"LOAD low {low} cycles: the receipt between the loads covers something else"
+        assert tags[4] or last["overflow"], f"LOAD low {low} cycles: a byte was lost in silence"
+        lost += last["overflow"]
+    assert 0 < lost < 5, "both cases must be seen"

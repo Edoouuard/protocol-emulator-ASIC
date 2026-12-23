@@ -13,6 +13,7 @@ A small open-source RISC-V core with a few **pin and deadline instructions**, so
 | Core | [PicoRV32](https://github.com/YosysHQ/picorv32) (ISC license), unmodified, commit `ef203c2` | RV32EC: 16 registers, compressed instructions |
 | Pin/timing unit | `src/pinv_io.v` | Custom instructions through PicoRV32's co-processor interface (PCPI) |
 | Memory | `src/project.v` | 512 bytes of program + data, single-cycle, byte-writable |
+| Witness | `src/pinv_witness.v` | Flight recorder: signs what was loaded and what happened, out of reach of the program. See [witness.md](witness.md) |
 | Loader | `src/pinv_loader.v` | Write-only SPI slave; the demo board's RP2350 loads the program |
 
 PicoRV32 configuration: RV32E (`ENABLE_REGS_16_31=0`), compressed ISA on, counters off, single-port register file, PCPI on, illegal-instruction and misalignment traps off (area).
@@ -52,6 +53,8 @@ Timer and fused shift instructions (funct3 = 6 and 7, variant in funct7). The un
 `PULSE` is a waveform serializer. Both edges of a bit are placed by the hardware: the rising edge at the deadline, the falling edge exactly t cycles later, whatever the core does in between. One instruction per bit is enough for pulse-width codes (WS2812 LEDs, 1-Wire-like lines, IR remotes). One pulse is in flight at a time: a new `PULSE` first ends the previous one.
 
 `PIN_IN` returns `{15'b0, timed_out, pins}`: `timed_out` (bit 16, `PIN_TIMED_OUT` in `pinv.h`) is set when a `WAIT_PIN` gave up and cleared when `PIN_IN` reads it.
+
+`uo_out[7]` belongs to the witness: programs can write output bit 7, but it does not reach a pin.
 
 Bit map: outputs [7:0] = `uo_out`, [15:8] = `uio_out`; inputs [7:0] = `ui_in`, [15:8] = `uio_in`.
 
@@ -101,7 +104,8 @@ Scope and assumptions: the cost model holds for PinV's configuration (single-cyc
 | `pinv_io` (bounded group) | a `WAIT_PIN` with a limit never waits longer than it; without a limit it only ends on a match; the limit changes only by `SET_LIMIT`; `timed_out` is set exactly when a wait gives up, reported and cleared by `PIN_IN`; `LOCK` raises the lock request for exactly one cycle |
 | `pinv_io` × 2 (non-interference) | same instructions and timing operands, arbitrary different data: identical timing state and answer cycles forever |
 | `pinv_loader` | writes only in load mode after the 8th SCK edge; each load starts at address 0; addresses advance by exactly one per byte; the written byte is the one shifted in |
-| top level | the core never runs before a program has been loaded; a lock can only come from a running program; the loader never writes memory while the core runs; the core is held in reset while LOAD is high and released when it falls; once locked, stays locked until reset, LOAD has no effect (no loader write, core never stopped) |
+| `pinv_witness` | facts are never lowered or erased; every miss, timeout, pin read and pin movement is recorded; the challenge is taken once, before any program; every loaded byte is absorbed or the overflow flag is raised; every rise of LOAD is answered |
+| top level | the challenge never reaches the memory; the program cannot drive the witness pin; the core never runs before a program has been loaded; a lock can only come from a running program; the loader never writes memory while the core runs; the core is held in reset while LOAD is high and released when it falls; once locked, stays locked until reset, LOAD has no effect (no loader write, core never stopped) |
 
 The PicoRV32 side of the PCPI handshake is modelled by assumptions (operands stable while waiting, request kept while told to wait, dropped after the answer). For the top level, PicoRV32 and the pin/timing unit are replaced by stand-ins with completely free outputs (`formal/picorv32_free.v`, `formal/pinv_io_free.v`), which over-approximate any behaviour of both; the unit is proven on its own.
 
@@ -145,6 +149,8 @@ I2C uses `PIN_DIR` for open drain: the output value stays 0 and the pin is eithe
 1. Drive `ui_in[7]` (LOAD) high: the core is held in reset, the byte address returns to 0.
 2. Shift the program in on `ui_in[5]` (MOSI) with `ui_in[6]` (SCK), SPI mode 0, MSB first, SCK ≤ clk/4.
 3. Drive LOAD low: the core starts at address 0.
+
+SCK must be low when LOAD rises. LOAD rising with SCK high, once, before the first program, loads a challenge for the witness instead ([witness.md](witness.md)). Keep LOAD low for at least 32 cycles between two loads.
 
 When LOAD is low, `ui_in[5]` and `ui_in[6]` are ordinary inputs again. After a reset, the core stays held until a program has been loaded at least once: the memory holds random values at power-up, and running them could, by chance, execute `LOCK` and make the chip impossible to program until the next reset. The chip loses its state when deselected, so the program must be reloaded after reselection, as the competition rules point out.
 

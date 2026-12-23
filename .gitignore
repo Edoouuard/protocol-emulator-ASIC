@@ -23,3 +23,6 @@ formal/top/
 formal/pinv_io_core/
 formal/pinv_io_bound/
 formal/pinv_io_ni/
+formal/pinv_witness/
+formal/pinv_witness_prove/
+formal/pinv_witness_cover/

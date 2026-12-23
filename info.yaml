@@ -3,7 +3,7 @@ project:
   title:        "PinV - RISC-V protocol emulator"      # Project title
   author:       "Edouard Guillermain"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Reprogrammable protocol emulator: RV32E core with deterministic timing and pin I/O instructions"      # One line description of what your project does
+  description:  "Reprogrammable protocol emulator: RV32E core with proven pin timing, and a hardware witness that signs what really ran"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     40000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -20,6 +20,7 @@ project:
     - "project.v"
     - "pinv_io.v"
     - "pinv_loader.v"
+    - "pinv_witness.v"
     - "picorv32.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
@@ -43,7 +44,7 @@ pinout:
   uo[4]: "GPIO out 4 (firewall: host MISO)"
   uo[5]: "GPIO out 5"
   uo[6]: "GPIO out 6"
-  uo[7]: "GPIO out 7"
+  uo[7]: "WITNESS: signed receipts, UART at clk/16"
 
   # Bidirectional pins
   uio[0]: "GPIO bidir 0 (I2C SDA in demo)"

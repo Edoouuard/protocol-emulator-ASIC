@@ -4,19 +4,21 @@ PinV is my entry for the Jane Street × Tiny Tapeout Protocol Emulator ASIC comp
 
 Most protocol emulators get their timing from testing. PinV gets it from proof. Before a program is loaded, a checker proves that it can never miss a deadline. The hardware contract that the checker relies on is proven formally. The security properties are proven too.
 
+And because programs like these are increasingly written by AI agents, the chip also testifies. A hardware witness records what really ran and what really happened, and signs it. An agent that claims a result it did not earn is caught by the chip itself.
+
 ## Results
 
 | | |
 |---|---|
 | Process | IHP 130 nm CMOS5L, 8x4 tiles, 40 MHz |
-| Flow | GDS, precheck and gate-level tests pass in the Tiny Tapeout CI |
+| Flow | Tiny Tapeout CI: GDS, precheck, gate-level tests |
 | Core | PicoRV32, RV32EC, unmodified |
 | Memory | 512 bytes of program and data |
 | Protocols demonstrated | UART, SPI modes 0-3, I2C, WS2812 LEDs, an SPI bus firewall |
 | Programs | 119 to 380 bytes each, in assembly |
-| Tests | 15 end-to-end tests, RTL and gate level |
-| Formal proofs | pin/timing unit, non-interference, loader, top level |
-| Mutation check | 15 injected bugs, 15 caught with a counterexample |
+| Tests | 18 end-to-end tests, RTL and gate level |
+| Formal proofs | pin/timing unit, non-interference, loader, witness, top level |
+| Mutation check | 25 injected bugs, 25 caught with a counterexample |
 | Timing checker | 10 programs built to fool it, 10 refused |
 | Cost model | 600 random programs on the RTL: never more cycles than predicted |
 
@@ -49,6 +51,9 @@ flowchart LR
     LD[SPI loader] -->|write while core in reset| MEM[512 B memory]
     MEM <--> CPU[PicoRV32 RV32EC]
     CPU <-->|PCPI| IO[pin/timing unit]
+    LD -->|every byte| W[witness]
+    IO -->|events| W
+    W --> R[signed receipts, uo7]
     IO --> OUT[uo_out, uio_out, uio_oe]
     IN[ui_in, uio_in] -->|2-flop sync| IO
 ```
@@ -126,13 +131,13 @@ What is proven, in short:
 
 ### 3. The proofs are tested too
 
-A proof that passes is only worth something if it can fail. So I injected bugs on purpose: a release one cycle early, an ignored mask, a deadline that depends on the data, a bypassed lock, a pulse that falls one cycle early, and ten more. Each one makes the proof fail, with a concrete counterexample trace.
+A proof that passes is only worth something if it can fail. So I injected bugs on purpose: a release one cycle early, an ignored mask, a deadline that depends on the data, a bypassed lock, a pulse that falls one cycle early, and twenty more. Each one makes the proof fail, with a concrete counterexample trace.
 
 This caught a bug in a proof. One of my properties was always true: in Verilog, `==` binds tighter than `|`, so the assertion compared the wrong things. An injected bug passed, which exposed it.
 
 ### 4. End-to-end tests, at RTL and gate level
 
-Fifteen cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
+Eighteen cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
 
 ### What each layer caught
 
@@ -147,6 +152,18 @@ Fifteen cocotb tests load real binaries through the SPI loader and check the pin
 
 Each layer caught something the others missed. That is the main lesson of the project.
 
+## The witness: catching reward hacking in hardware
+
+I built this chip with an AI agent, so I had to ask how I would know if it cheated. An agent rewarded for "the test passes" can hard-code the answer, retry in silence, or edit the log. Any log kept in software sits within its reach.
+
+The witness is a block the program cannot read, write or stop. The evaluator loads a secret challenge, then hands over the chip. From then on, a running Ascon sponge absorbs every byte of every program loaded, and hardware counters record deadlines missed, waits that gave up, pins moved, pins read and cycles run. Each rise of LOAD sends a signed receipt.
+
+`tools/pinv_receipt.py` replays the session. In the tests, an agent tries to claim another program, hide a failed attempt, drop a receipt, flip bits, reset the chip to erase the past and use its own secret. Each attempt gives a wrong tag. A program that prints a result without ever clocking the flash has an authentic receipt that says exactly that.
+
+With the timing proof, this makes a chain. `pinv_check` proves the exact bytes before they are loaded. The witness proves those bytes are the ones that ran.
+
+It has limits, and [witness.md](witness.md) lists them. It reports facts, not intent; it knows its own pins, not what is wired to them; and the sponge mode is mine, on top of a standard permutation.
+
 ## Security
 
 | Threat | Defence | Status |
@@ -156,6 +173,7 @@ Each layer caught something the others missed. That is the main lesson of the pr
 | Code injection while running | the loader writes only while the core is in reset | proven |
 | Control lines glitch during a reload | `SET_IDLE` | proven; tested |
 | Timing side channel on the pins | deadline-anchored I/O | proven (non-interference) |
+| An agent lies about what ran | witness: signed receipts | facts and secrecy of the challenge proven; forgeries tested |
 | A host sends write or erase commands to its flash | `spi_firewall.S` | tested |
 
 Out of scope: physical attacks (glitching, fault injection, power analysis), PicoRV32 itself (reused, not re-proven), properties I did not think of, and protocol-level loss (the UART echo cannot receive while it transmits).
@@ -175,6 +193,7 @@ One flow bug is worth sharing. After a small RTL change, placement failed on a s
 - I2C fast mode runs at 396 kHz with an ideal bus. The clock waits for SCL to rise, so a real bus with slow edges runs a little slower.
 - The SPI firewall mirrors the bus in software, so the host clock stays below 33 kHz.
 - `PULSE` drives one pulse at a time.
+- The witness takes one output pin (`uo[7]`) and about 950 flip-flops.
 
 ## Tools
 

@@ -10,7 +10,9 @@
  *              program has executed LOCK, until the next reset)
  *   ui_in[6]   SCK   loader clock    (free for programs when LOAD is low)
  *   ui_in[5]   MOSI  loader data     (free for programs when LOAD is low)
- *   ui_in[4:0], uo_out[7:0], uio[7:0]: general purpose, driven by the program.
+ *   uo_out[7]  WITNESS  receipts of the flight recorder (pinv_witness.v): the
+ *              program cannot drive this pin
+ *   ui_in[4:0], uo_out[6:0], uio[7:0]: general purpose, driven by the program.
  */
 
 `default_nettype none
@@ -53,10 +55,12 @@ module tt_um_edoouuard_protoemu #(
     // the memory holds random values, and running them could, by chance,
     // execute LOCK and make the chip impossible to program until the next reset.
     wire        ld_we;              // loader writes a byte (declared here: used below)
+    wire        key_mode;           // this load is a challenge for the witness
+    wire        mem_we = ld_we && !key_mode;
     reg loaded;
     always @(posedge clk) begin
         if (!rst_n)     loaded <= 1'b0;
-        else if (ld_we) loaded <= 1'b1;
+        else if (mem_we) loaded <= 1'b1;
         core_resetn <= rst_n && !load && loaded;
     end
 
@@ -112,7 +116,7 @@ module tt_um_edoouuard_protoemu #(
     assign mem_rdata = mem[core_word];
 
     always @(posedge clk) begin
-        if (ld_we) begin
+        if (mem_we) begin
             case (ld_addr[1:0])
                 2'd0: mem[ld_addr[AW+1:2]][7:0]   <= ld_data;
                 2'd1: mem[ld_addr[AW+1:2]][15:8]  <= ld_data;
@@ -131,6 +135,9 @@ module tt_um_edoouuard_protoemu #(
     wire [15:0] pins_out;
     wire [7:0]  oe;
 
+    wire        ev_op, ev_miss, ev_timeout;
+    wire [15:0] ev_read;
+
     pinv_io io (
         .clk(clk), .resetn(core_resetn), .chip_resetn(rst_n),
         .pcpi_valid(pcpi_valid), .pcpi_insn(pcpi_insn),
@@ -138,10 +145,27 @@ module tt_um_edoouuard_protoemu #(
         .pcpi_wr(pcpi_wr), .pcpi_rd(pcpi_rd),
         .pcpi_wait(pcpi_wait), .pcpi_ready(pcpi_ready),
         .pins_in(in_s2), .pins_out(pins_out), .uio_oe(oe),
-        .lock_req(lock_req)
+        .lock_req(lock_req),
+        .ev_op(ev_op), .ev_miss(ev_miss), .ev_timeout(ev_timeout), .ev_read(ev_read)
     );
 
-    assign uo_out  = pins_out[7:0];
+    // ---- Witness ---------------------------------------------------------
+    // Records what happens and signs it. Its only outputs are its own pin and
+    // key_mode, which only acts on the loader: a program cannot observe it.
+    wire        witness_tx;
+
+    pinv_witness witness (
+        .clk(clk), .rst_n(rst_n),
+        .load_pin(in_s2[7]), .load(load), .sck(in_s2[6]),
+        .ld_we(ld_we), .ld_data(ld_data),
+        .loaded(loaded), .locked(locked), .running(core_resetn),
+        .ev_op(ev_op), .ev_miss(ev_miss), .ev_timeout(ev_timeout), .ev_read(ev_read),
+        .pins_in(in_s2),
+        .pins_level({pins_out[15:8] | ~oe, 1'b0, pins_out[6:0]}),
+        .key_mode(key_mode), .tx(witness_tx)
+    );
+
+    assign uo_out  = {witness_tx, pins_out[6:0]};
     assign uio_out = pins_out[15:8];
     assign uio_oe  = oe;
 
@@ -149,6 +173,6 @@ module tt_um_edoouuard_protoemu #(
 `include "top_props.vh"
 `endif
 
-    wire _unused = &{ena, mem_instr, mem_addr[31:AW+2], mem_addr[1:0], ld_addr[15:AW+2], 1'b0};
+    wire _unused = &{ena, mem_instr, mem_addr[31:AW+2], mem_addr[1:0], ld_addr[15:AW+2], pins_out[7], 1'b0};
 
 endmodule

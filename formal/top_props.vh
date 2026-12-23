@@ -30,6 +30,13 @@
         if (core_resetn) assert ($past(loaded));
         if (!$past(rst_n)) assert (!loaded);
 
+        // S1. A challenge never reaches the memory, so no program can read it, and
+        // nothing runs because of it.
+        if (key_mode && ld_we) assert (!mem_we);
+        if ($past(key_mode && !loaded)) assert (!loaded);
+        // S2. The witness pin belongs to the witness.
+        assert (uo_out[7] == witness_tx);
+
         // K1. Once locked, the chip stays locked until it is reset.
         if ($past(locked) && $past(rst_n)) assert (locked);
         if (!$past(rst_n)) assert (!locked);
@@ -47,5 +54,6 @@
     always @(posedge clk) if (f_past && rst_n) begin
         cover ($past(load) && !core_resetn);            // held in reset by LOAD
         cover ($past(!core_resetn) && core_resetn);     // core released after loading
+        cover (key_mode && ld_we);                      // a challenge byte arrives
         cover (locked && $past(in_s2[7]) && core_resetn); // LOAD high but ignored
     end

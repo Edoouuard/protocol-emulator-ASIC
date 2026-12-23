@@ -12,6 +12,8 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 
 **The judge is a proof.** Whether a program does its job is decided by two solvers, for every possible input, from its raw bytes. No AI and no score takes part, and nothing the author claims is used: [`docs/proof.md`](docs/proof.md).
 
+**And nothing else.** A policy written by a person says which pins a program may touch. It is proven too, and no program is released without two signatures: [`docs/guardrails.md`](docs/guardrails.md).
+
 **Timing is proven, not just tested.** The hardware timing contract (zero-jitter `WAIT_UNTIL`, exact `PIN_OUT`, safe loading) is proven formally with SymbiYosys (`formal/`). On top of it, `tools/pinv_check.py` analyses every path of a program and proves, before it is loaded, that no deadline can be missed. The build refuses a program it cannot prove. Its cost model is calibrated on the RTL and matches the simulation to the cycle.
 
 - Target: IHP 130 nm CMOS5L via Tiny Tapeout, 8x4 tiles.
@@ -46,7 +48,8 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 ```
 src/            RTL: top level, pin/timing unit, loader, PicoRV32 (vendored)
 firmware/       pinv.h (instruction macros), demo programs, linker script
-tools/          pinv_check.py (timing proof); pinv_prove.py (functional proof); pinv_receipt.py (checks the receipts of the witness); timing/ (cost-model calibration on the RTL)
+policies/       what each program is allowed to do
+tools/          pinv_check.py (timing proof); pinv_prove.py (functional proof); pinv_guard.py (policy proof); pinv_gate.py (release gate); pinv_receipt.py (checks the receipts of the witness); timing/ (cost-model calibration on the RTL)
 specs/          what each program must do, in a form the prover can use
 formal/         SymbiYosys proofs of the hardware (make -C formal)
 docs/journal.md step-by-step build log, in French

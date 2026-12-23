@@ -73,6 +73,7 @@ Ten bugs injected on purpose are all caught. The Ascon round is proven equal to 
 
 ## What it does not prove
 
+- **It convinces the evaluator, not a third party.** The secret that checks a receipt can also make one. Proving a session to someone who does not trust the evaluator would take a public-key signature.
 - **Facts are not a verdict.** A program can toggle the bus, ignore the answer and print a constant, and its receipt is clean. That case is settled by a proof on the bytes, for every possible answer: `--meets`, see [proof.md](proof.md).
 - **It knows its pins, not the world.** If the agent controls the wiring, it can put a fake device in front of the chip.
 - **The log can stop early.** An agent can leave out what it did after a given receipt. That is why the evaluator must ask for the last one itself.

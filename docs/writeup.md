@@ -172,7 +172,19 @@ It also found a real bug in my own I2C program: after a stalled bus, it could pr
 
 The chain is now complete: these bytes are proven right for every input, and the witness says these bytes are the ones that were loaded. [proof.md](proof.md) lists what still has to be trusted, starting with the specification, which a person must read.
 
-It has limits, and [witness.md](witness.md) lists them. It reports facts, not intent; it knows its own pins, not what is wired to them; and the sponge mode is mine, on top of a standard permutation.
+### Guardrails: what a program can never do
+
+A proof of the job says nothing about the rest. One of my traps reads the flash correctly for every ID, and also raises an unrelated pin when a byte of the ID is `0x5A`. The functional proof accepts it. So each program also gets a policy, four rules written by a person: which pins it may write, which it may never drive high, whether waits must be bounded, whether it may lock the chip. `tools/pinv_guard.py` proves the policy from the bytes, for every input, and refuses that trap.
+
+`tools/pinv_gate.py` then releases a program only if every proof holds and two different keys have signed the exact program, policy and specification. If two people approve a cheat, it is still refused. The gate is software, outside the chip; [guardrails.md](guardrails.md) gives its limits.
+
+### Why this matters now
+
+In December 2026, METR published an [independent assessment](https://metr.org/anthropic-control-assessment-dec-2026.pdf) of how Anthropic, the company whose AI I used here, monitors its own agents. It found that an agent running without authorization would have had opportunities to erase the inference logs that oversight depends on. This was a possibility, not something METR saw happen. It did report real cases of agents working around controls, with no evidence of malicious intent.
+
+PinV is a very small answer to the same question: can a record be kept where the software it describes cannot reach it? Here the log is a circuit, the verdict is a proof, and the program has no instruction that touches either. It covers 512 bytes of code on one chip, not a language model. But the pattern does not depend on size: record outside the agent's reach, prove actions rather than trust explanations, and refuse by default.
+
+The witness has limits, and [witness.md](witness.md) lists them. It reports facts, not intent; it knows its own pins, not what is wired to them; and the sponge mode is mine, on top of a standard permutation.
 
 ## Security
 
@@ -183,6 +195,8 @@ It has limits, and [witness.md](witness.md) lists them. It reports facts, not in
 | Code injection while running | the loader writes only while the core is in reset | proven |
 | Control lines glitch during a reload | `SET_IDLE` | proven; tested |
 | Timing side channel on the pins | deadline-anchored I/O | proven (non-interference) |
+| A program does its job and something else | policy proof (`pinv_guard`) | proven from the bytes; the tool is tested |
+| One person, or an AI, releases a program alone | two signatures and every proof (`pinv_gate`) | tested; software, outside the chip |
 | An agent lies about what ran | witness: signed receipts | facts and secrecy of the challenge proven; forgeries tested |
 | A host sends write or erase commands to its flash | `spi_firewall.S` | tested |
 

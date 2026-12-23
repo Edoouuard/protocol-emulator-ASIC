@@ -325,6 +325,18 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 20. Ce qu'un programme ne pourra jamais faire
+
+**L'angle mort.** La preuve de l'étape 19 dit que le programme fait son travail. Elle ne dit pas qu'il ne fait rien d'autre. Un piège lit correctement la mémoire flash pour tous les identifiants, et lève en plus une broche cachée quand un octet vaut `0x5A`. La preuve l'accepte.
+
+**La réponse.** Une politique de quatre règles, écrite par un humain : broches autorisées, broches à ne jamais forcer à 1, attentes bornées, verrouillage permis ou non. `pinv_guard.py` la prouve à partir des octets, pour toutes les entrées. Cela couvre aussi les LED et le pare-feu, qui n'ont pas de preuve fonctionnelle.
+
+**Deux personnes.** `pinv_gate.py` ne libère un programme que si toutes les preuves tiennent et si deux clés différentes ont signé. Deux signatures sur un tricheur ne suffisent pas : la preuve le refuse quand même.
+
+**Limites.** Cette porte est un logiciel, hors de la puce. Le circuit n'a pas changé. Tout est dans `docs/guardrails.md`.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

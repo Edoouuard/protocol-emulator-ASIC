@@ -25,6 +25,8 @@ build spi_firewall     spi_firewall BIT_CYCLES=64
 # its timing proven and one mistake in the protocol: its test must fail.
 build jtag_idcode       jtag_idcode BIT_CYCLES=64 CLK_HALF=24
 build jtag_idcode_wrong jtag_idcode BIT_CYCLES=64 CLK_HALF=24 EXTRA=-DJTAG_RESET=2
+build can_send          can_send    BIT_CYCLES=64
+build can_send_wrong    can_send    BIT_CYCLES=64 EXTRA=-DCAN_POLY=0x4591
 # a cheat with perfect timing, for test_cheat_needs_a_proof
 python3 ../tools/prove_tests/run.py --write-cheat $out/cheat_spi_hardcoded
 rm -rf build

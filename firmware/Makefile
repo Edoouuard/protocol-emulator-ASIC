@@ -12,6 +12,7 @@
 #   SPI_HALF    half SCK period                       (default 20 = 1 MHz at 40 MHz; the checker proves >= 12)
 #   I2C_FAST    1 = fast mode, 400 kHz at 40 MHz      (default 0: standard mode, 100 kHz)
 #   CLK_HALF    half TCK/SWCLK period, JTAG and SWD   (default 40 = 500 kHz at 40 MHz; the checker proves >= 24)
+#   CAN_BIT     CAN bit period                        (default 80 = 500 kbit/s at 40 MHz)
 #   I2C_LOW, I2C_HIGH   SCL low and high times         (set by I2C_FAST; see i2c_read.S)
 
 PREFIX  ?= riscv64-unknown-elf-
@@ -23,6 +24,7 @@ BIT_CYCLES ?= 347
 SPI_MODE   ?= 0
 SPI_HALF   ?= 20
 CLK_HALF   ?= 40
+CAN_BIT    ?= 80
 I2C_FAST   ?= 0
 ifeq ($(I2C_FAST),1)
 I2C_LOW    ?= 56
@@ -32,16 +34,16 @@ I2C_LOW    ?= 200
 I2C_HIGH   ?= 187
 endif
 
-DEFS   := -DBIT_CYCLES=$(BIT_CYCLES) -DSPI_MODE=$(SPI_MODE) -DSPI_HALF=$(SPI_HALF) -DCLK_HALF=$(CLK_HALF) -DI2C_LOW=$(I2C_LOW) -DI2C_HIGH=$(I2C_HIGH) $(EXTRA)
+DEFS   := -DBIT_CYCLES=$(BIT_CYCLES) -DSPI_MODE=$(SPI_MODE) -DSPI_HALF=$(SPI_HALF) -DCLK_HALF=$(CLK_HALF) -DCAN_BIT=$(CAN_BIT) -DI2C_LOW=$(I2C_LOW) -DI2C_HIGH=$(I2C_HIGH) $(EXTRA)
 CFLAGS := -march=rv32ec -mabi=ilp32e -nostdlib -nostartfiles -Os -I. -T link.ld $(DEFS)
 
-PROGRAMS := uart_echo spi_jedec i2c_read ws2812 spi_firewall jtag_idcode
+PROGRAMS := uart_echo spi_jedec i2c_read ws2812 spi_firewall jtag_idcode can_send
 
 all: $(PROGRAMS:%=build/%.bin)
 
-# Shared routines linked into each program (ws2812 needs none).
+# Shared routines linked into each program (ws2812 needs none, can_send has its own).
 LIBS = uart.S
-build/ws2812.elf: LIBS =
+build/ws2812.elf build/can_send.elf: LIBS =
 # These only print: uart_rx is left out.
 build/jtag_idcode.elf: LIBS = uart.S bits.S hex.S
 build/jtag_idcode.elf: CFLAGS += -DUART_TX_ONLY

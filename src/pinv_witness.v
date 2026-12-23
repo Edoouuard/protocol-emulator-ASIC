@@ -54,6 +54,9 @@ module pinv_witness (
 
     output reg         key_mode,    // this load is a challenge: keep it out of memory
     output wire        tx
+`ifdef PINV_TOP_FORMAL
+    , output wire [65:0] f_told     // what the top level says, for its proof only
+`endif
 );
 
     localparam [2:0]  VERSION = 3'd1;
@@ -110,7 +113,7 @@ module pinv_witness (
     reg  sending, absorbing;        // a receipt is on TX / goes through the sponge
     wire load_rise = load && !load_q;
     wire load_end  = !load_q && load_q2;    // one cycle late: after the last byte
-    wire is_key    = load_rise && sck && !key_set && !loaded;
+    wire is_key    = load_rise && sck && !key_set && !loaded && !open;  // open: another load ends right now
 
     // ---- Sponge ----------------------------------------------------------
     reg [63:0]  x0, x1, x2, x3, x4;
@@ -128,6 +131,10 @@ module pinv_witness (
     wire take_receipt = idle && !absorbing && !byte_wait && !end_wait && receipt_wait;
     wire take_block   = idle && absorbing && block != 2'd3;
     wire squeeze      = idle && absorbing && block == 2'd3;
+    // The end of a load, or the receipt that follows it, still waits for the sponge:
+    // a byte or an end that arrives now belongs to the next load and must not
+    // overtake it. It is dropped, and the overflow flag says so.
+    wire too_early    = (end_wait && !take_end) || (receipt_wait && !take_receipt);
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -170,20 +177,24 @@ module pinv_witness (
 
             if (take_byte) byte_wait <= 1'b0;
             if (ld_we) begin
-                byte_q    <= ld_data;
-                byte_wait <= 1'b1;
+                if (!too_early) begin
+                    byte_q    <= ld_data;
+                    byte_wait <= 1'b1;
+                end
                 open      <= 1'b1;
-                if (byte_wait && !take_byte) overflow <= 1'b1;
+                if (too_early || (byte_wait && !take_byte)) overflow <= 1'b1;
                 if (!open && !key_mode && ~&loads) loads <= loads + 8'd1;
             end
 
             if (take_end) end_wait <= 1'b0;
             if (load_end && open) begin
                 open     <= 1'b0;
-                end_wait <= 1'b1;
-                end_dom  <= key_mode ? DOM_KEY : DOM_IMAGE;
+                if (!too_early) begin
+                    end_wait <= 1'b1;
+                    end_dom  <= key_mode ? DOM_KEY : DOM_IMAGE;
+                end
                 if (key_mode) key_set <= 1'b1;
-                if (end_wait && !take_end) overflow <= 1'b1;
+                if (too_early) overflow <= 1'b1;
             end
 
             // A receipt at every rise of the pin, unless one is still being sent.
@@ -229,6 +240,11 @@ module pinv_witness (
         else if (squeeze)  sr[255:192] <= x0;
         else if (sending && &div && bit_no != 4'd0 && bit_no != 4'd9) sr <= {1'b0, sr[255:1]};
     end
+
+`ifdef PINV_TOP_FORMAL
+    assign f_told = {load_pin, load, sck, ld_we, ld_data, loaded, locked, running,
+                     ev_op, ev_miss, ev_timeout, ev_read, pins_in, pins_level};
+`endif
 
 `ifdef PINV_WITNESS_FORMAL
 `include "pinv_witness_props.vh"

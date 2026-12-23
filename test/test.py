@@ -8,8 +8,9 @@ import sys
 from pathlib import Path
 
 import cocotb
+import cocotb.simtime
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 from deadline_monitor import GATE_LEVEL, DeadlineMonitor
 
@@ -52,22 +53,33 @@ async def reset(dut):
     _ui_shadow[id(dut)] = 0
     dut.ui_in.value = 0
     dut.uio_in.value = 0
+    dut.sda_dev_low.value = 0       # the previous test may have left the bus held
+    dut.scl_dev_low.value = 0
+    dut.i2c_rise.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 5)
 
 
-async def load_program(dut, image: bytes):
+async def reset_again(dut):
+    """Pulse rst_n once more: reset() also starts the clock, so call it once per test."""
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+
+async def load_program(dut, image: bytes, half=SCK_HALF):
     """Shift the program in through the loader (SPI mode 0, MSB first)."""
     set_ui_bit(dut, LOAD, 1)
     await ClockCycles(dut.clk, 8)
     for byte in image:
         for i in range(7, -1, -1):
             set_ui_bit(dut, MOSI, (byte >> i) & 1)
-            await ClockCycles(dut.clk, SCK_HALF)
+            await ClockCycles(dut.clk, half)
             set_ui_bit(dut, SCK, 1)
-            await ClockCycles(dut.clk, SCK_HALF)
+            await ClockCycles(dut.clk, half)
             set_ui_bit(dut, SCK, 0)
     await ClockCycles(dut.clk, 8)
     set_ui_bit(dut, LOAD, 0)
@@ -333,7 +345,7 @@ class I2cTiming:
                     self.edges.append((cycle, "scl", now[1], now[0]))
             prev = now
 
-    def check(self, mode):
+    def check(self, mode, least_khz=None):
         spec, worst = I2C_SPEC[mode], {}
 
         def seen(name, cycles):
@@ -368,7 +380,7 @@ class I2cTiming:
                 assert worst[name] >= least, f"{mode} mode: {name} = {worst[name]} ns, minimum {least}"
         khz = 1e6 / worst["period"]
         assert khz <= spec["khz"], f"SCL at {khz:.1f} kHz, above the {spec['khz']} kHz of {mode} mode"
-        assert khz >= 0.95 * spec["khz"], f"SCL only reaches {khz:.1f} kHz"
+        assert khz >= (least_khz or 0.95 * spec["khz"]), f"SCL only reaches {khz:.1f} kHz"
         return worst, khz
 
 
@@ -467,8 +479,9 @@ class I2cDevice:
                     self._sda((out >> (7 - nbits)) & 1)
 
 
-async def run_i2c_read(dut, image, mode, stretch):
+async def run_i2c_read(dut, image, mode, stretch, rise=0, least_khz=None):
     await reset(dut)
+    dut.i2c_rise.value = rise
     set_ui_bit(dut, 0, 1)
     rec = EdgeRecorder(dut, 0)
     dev = I2cDevice(dut, 0x68, {0x75: 0x71}, stretch=stretch)
@@ -484,7 +497,7 @@ async def run_i2c_read(dut, image, mode, stretch):
         "STOP",
     ], f"unexpected bus transaction {dev.log}"
     assert list(text) == [0x71], f"bad value printed {text.hex()}"
-    worst, khz = bus.check(mode)
+    worst, khz = bus.check(mode, least_khz)
     dut._log.info(f"{mode} mode: {khz:.1f} kHz, shortest times in ns {worst}")
     assert not mon.misses, f"missed deadlines: {mon.misses}"
     dut._log.info(f"deadlines: worst observed segments {mon.segments}")
@@ -1017,3 +1030,424 @@ async def test_witness_locked_and_late(dut):
     dut._log.info(f"witness: late program: {bad}")
     # LOAD restarts the program: one miss per run, at least one so far
     assert any("deadline(s) missed" in b for b in bad), (bad, f)
+
+
+# ---------------------------------------------------------------------------
+# Instruction corners the demos never reach. Found by injecting bugs in the RTL
+# that the end-to-end tests did not notice.
+# ---------------------------------------------------------------------------
+
+def _r(op, f3, f7, rd, rs1, rs2):
+    return f7 << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op
+
+
+def _i(op, f3, rd, rs1, imm):
+    return (imm & 0xFFF) << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op
+
+
+def pinv(f3, f7=0, rd=0, rs1=0, rs2=0):
+    """A PinV instruction (see firmware/pinv.h)."""
+    return [_r(0x0B, f3, f7, rd, rs1, rs2)]
+
+
+def li(rd, value):
+    if -2048 <= value < 2048:
+        return [_i(0x13, 0, rd, 0, value)]
+    return [((value + 0x800) & 0xFFFFF000) | rd << 7 | 0x37, _i(0x13, 0, rd, rd, value)]
+
+
+def addi(rd, rs, imm):
+    return [_i(0x13, 0, rd, rs, imm)]
+
+
+def sub(rd, a, b):
+    return [_r(0x33, 0, 0x20, rd, a, b)]
+
+
+def slli(rd, rs, n):
+    return [_i(0x13, 1, rd, rs, n)]
+
+
+def srli(rd, rs, n):
+    return [_i(0x13, 5, rd, rs, n)]
+
+
+def load(f3, rd, base, offset):
+    return [_i(0x03, f3, rd, base, offset)]
+
+
+def store(f3, rs, base, offset):
+    return [offset >> 5 << 25 | rs << 20 | base << 15 | f3 << 12 | (offset & 31) << 7 | 0x23]
+
+
+def bne(a, b, words_back):
+    o = -4 * words_back & 0x1FFF
+    return [(o >> 12) << 31 | (o >> 5 & 63) << 25 | b << 20 | a << 15 | 1 << 12 | (o >> 1 & 15) << 8 | (o >> 11 & 1) << 7 | 0x63]
+
+
+HALT = [0x0000006F]
+OUT, IN, DIR, TIME, WAIT_UNTIL, WAIT_PIN, TIMER, SHIFT = range(8)
+SET_TIMER, WAIT_TICK, SET_LIMIT, LOCK, SET_WAVE, SET_IDLE = range(6)
+SHIFT_OUT, SHIFT_IN, SHIFT_INM, PULSE = 0, 1, 3, 4
+
+
+def program(*parts):
+    image = b"".join(w.to_bytes(4, "little") for part in parts for w in part)
+    assert len(image) <= 512, f"{len(image)} bytes do not fit"
+    return image
+
+
+def show(n, reg):
+    """Report n on uo[6:0] and the low byte of a register on uio_out, in one
+    PIN_OUT. Uses x15; x14 must hold 0xFFFF."""
+    return slli(15, reg, 8) + addi(15, 15, n) + pinv(OUT, 0, 0, 15, 14)
+
+
+class Outputs:
+    """Records (cycle, level of the 16 outputs, uo[7] masked) at every change."""
+
+    def __init__(self, dut):
+        self.dut, self.cycle, self.edges = dut, 0, []
+        cocotb.start_soon(self._run())
+
+    async def _run(self):
+        last = None
+        while True:
+            await RisingEdge(self.dut.clk)
+            self.cycle += 1
+            v = (int(self.dut.uio_out.value) << 8) | (int(self.dut.uo_out.value) & 0x7F)
+            if v != last:
+                self.edges.append((self.cycle, v))
+                last = v
+
+    def shown(self):
+        """{n: value} as first shown: later PIN_OUTs may change the pins under n."""
+        return {v & 0x7F: v >> 8 for _, v in reversed(self.edges) if v & 0x7F}
+
+    def pin(self, bit):
+        """(cycle, level) of the changes of one pin."""
+        out, last = [], 0
+        for c, v in self.edges:
+            if v >> bit & 1 != last:
+                last ^= 1
+                out.append((c, last))
+        return out
+
+
+@cocotb.test()
+async def test_unit_waits(dut):
+    """Every wait ends on the exact cycle: the counter it returns is compared
+    with the deadline by the program itself, and shown on the pins."""
+    await reset(dut)
+    out = Outputs(dut)
+    await load_program(dut, program(
+        li(14, 0xFFFF),
+        # 1: WAIT_UNTIL returns the deadline itself
+        pinv(TIME, rd=1), addi(2, 1, 60), pinv(WAIT_UNTIL, 0, 3, 2), sub(3, 3, 2), show(1, 3),
+        # 2: a deadline just before the counter wraps is in the past, not far ahead
+        li(2, -5), pinv(TIME, rd=1), pinv(WAIT_UNTIL, 0, 3, 2), sub(3, 3, 1), show(2, 3),
+        # 3-5: WAIT_TICK returns the deadline; the next one is a step of 300 later
+        pinv(TIME, rd=1), addi(2, 1, 100), li(4, 300), pinv(TIMER, SET_TIMER, 0, 2, 4),
+        pinv(TIMER, WAIT_TICK, 3), pinv(TIMER, WAIT_TICK, 5),
+        sub(6, 3, 2), show(3, 6), sub(6, 5, 3), show(4, 6), srli(6, 6, 8), show(5, 6),
+        # 6: a WAIT_PIN limited to 40 cycles gives up 40 cycles after one that matches at once
+        li(7, 1), pinv(TIME, rd=1), pinv(WAIT_PIN, 0, 3, 0, 0), sub(8, 3, 1),
+        li(4, 40), pinv(TIMER, SET_LIMIT, 0, 4),
+        pinv(TIME, rd=1), pinv(WAIT_PIN, 0, 3, 7, 7), sub(3, 3, 1), sub(3, 3, 8), show(6, 3),
+        # 7, 8: PIN_IN reports the timeout once
+        pinv(IN, rd=3), srli(3, 3, 16), show(7, 3), pinv(IN, rd=3), srli(3, 3, 16), show(8, 3),
+        # 9: the limit has 24 bits: 0x10028 is not 40
+        li(4, 0x10028), pinv(TIMER, SET_LIMIT, 0, 4), pinv(WAIT_PIN, 0, 0, 7, 7),
+        pinv(IN, rd=3), srli(3, 3, 16), show(9, 3), HALT))
+    await ClockCycles(dut.clk, 1500)
+    seen = out.shown()
+    assert 9 not in seen, "a wait limited to 65576 cycles gave up after 40"
+    set_ui_bit(dut, 0, 1)
+    await ClockCycles(dut.clk, 100)
+    seen = out.shown()
+    dut._log.info(f"shown {seen}")
+    assert seen.pop(2) < 16, "a deadline in the past must not wait"
+    assert seen == {1: 0, 3: 0, 4: 300 & 0xFF, 5: 300 >> 8, 6: 40, 7: 1, 8: 0, 9: 0}, seen
+
+
+@cocotb.test()
+async def test_unit_data(dut):
+    """Results of the pin instructions, inputs 8-15, partial stores."""
+    await reset(dut)
+    out = Outputs(dut)
+    image = program(
+        li(14, 0xFFFF),
+        # 1, 2: PIN_OUT returns the new outputs, and only changes the masked bits
+        li(1, 0x5500), li(2, 0xFF00), pinv(OUT, 0, 3, 1, 2), srli(3, 3, 8), show(1, 3),
+        li(2, 0x0A00), pinv(OUT, 0, 3, 14, 2), srli(3, 3, 8), show(2, 3),
+        # 3-5: shifts from input 13 (high) and 5 (low)
+        pinv(TIME, rd=1), pinv(TIMER, SET_TIMER, 0, 1, 0), li(5, 13), li(6, 5),
+        pinv(SHIFT, SHIFT_IN, 3, 0, 5), srli(3, 3, 31), show(3, 3),
+        pinv(SHIFT, SHIFT_INM, 3, 0, 5), show(4, 3), pinv(SHIFT, SHIFT_INM, 3, 0, 6), show(5, 3),
+        # 6: PIN_DIR changes the masked directions, keeps the others, returns them all
+        li(1, 0xF000), li(2, 0xC000), pinv(DIR, 0, 0, 1, 2),
+        li(2, 0x1000), pinv(DIR, 0, 3, 1, 2), show(6, 3),
+        # 7-9: word and byte stores near the end of the memory
+        li(1, 0x12345678), li(5, 0x1F0), store(2, 1, 5, 0), load(4, 3, 5, 3), show(7, 3),
+        li(1, 0xAB), store(0, 1, 5, 2), load(2, 3, 5, 0), srli(3, 3, 16), show(8, 3),
+        srli(3, 3, 8), show(9, 3), HALT)
+    await load_program(dut, image)
+    set_ui_bit(dut, MOSI, 0)
+    dut.uio_in.value = 1 << (13 - 8)
+    await ClockCycles(dut.clk, 1000)
+    seen = out.shown()
+    dut._log.info(f"shown {seen}")
+    assert seen == {1: 0x55, 2: 0x5F, 3: 1, 4: 1, 5: 0, 6: 0xD0, 7: 0x12, 8: 0xAB, 9: 0x12}, seen
+    assert int(dut.uio_oe.value) == 0xD0, f"directions {int(dut.uio_oe.value):#x}"
+
+
+@cocotb.test()
+async def test_unit_pulses(dut):
+    """PULSE next to other instructions: a pulse cut by the next one, a zero
+    width, and a falling edge that coincides with a PIN_OUT on another pin."""
+    await reset(dut)
+    out = Outputs(dut)
+    await load_program(dut, program(
+        li(1, 0x0440), pinv(OUT, 0, 0, 1, 1),                       # these two must never move
+        li(1, 100 << 16 | 10), pinv(TIMER, SET_WAVE, 0, 1),         # 0: 10 cycles, 1: 100 cycles
+        pinv(TIME, rd=1), addi(1, 1, 200), li(4, 40), pinv(TIMER, SET_TIMER, 0, 1, 4),
+        li(1, 1), li(2, 2), li(3, 3),
+        pinv(SHIFT, PULSE, 1, 1, 2), pinv(SHIFT, PULSE, 1, 1, 3),   # LSB first: 100 cycles, then 10
+        li(1, 1), li(7, 1), pinv(SHIFT, SHIFT_OUT, 1, 1, 7), pinv(SHIFT, SHIFT_OUT, 1, 1, 7),
+        pinv(TIMER, SET_WAVE, 0, 0), pinv(SHIFT, PULSE, 0, 0, 2),   # width 0 behaves as 1
+        # widths 1 to 24 on uo[4], while PIN_OUT toggles uo[5]
+        pinv(TIME, rd=1), addi(1, 1, 200), li(4, 100), pinv(TIMER, SET_TIMER, 0, 1, 4),
+        li(4, 4), li(5, 0x20), li(6, 1), li(7, 25),
+        pinv(TIMER, SET_WAVE, 0, 6), pinv(SHIFT, PULSE, 0, 0, 4),
+        2 * (pinv(OUT, 0, 0, 5, 5) + pinv(OUT, 0, 0, 0, 5)),
+        addi(6, 6, 1), bne(6, 7, 7), HALT))
+    await ClockCycles(dut.clk, 3500)
+    t = out.pin(2)[0][0]
+    assert out.pin(2) == [(t, 1), (t + 40, 0), (t + 160, 1), (t + 161, 0)], out.pin(2)
+    assert out.pin(3) == [(t + 40, 1), (t + 50, 0)], out.pin(3)
+    assert out.pin(1) == [(t + 80, 1), (t + 120, 0)], out.pin(1)
+    p = out.pin(4)
+    assert [b[0] - a[0] for a, b in zip(p[::2], p[1::2])] == list(range(1, 25)), p
+    assert {b[0] - a[0] for a, b in zip(p[::2], p[2::2])} == {100}, p
+    assert len(out.pin(5)) == 24 * 4, "a PIN_OUT was lost"
+    assert len(out.pin(6)) == len(out.pin(10)) == 1, "a pin nobody touched has moved"
+    falls = {c for c, v in p if v == 0}
+    assert falls & {c for c, _ in out.pin(5)}, "no falling edge met a PIN_OUT: the test proves nothing"
+
+
+# ---------------------------------------------------------------------------
+# Devices that are not ideal
+# ---------------------------------------------------------------------------
+
+@cocotb.test()
+async def test_uart_baud_mismatch(dut):
+    """UART RX from a terminal 4% too fast or too slow, whose edges have no
+    relation to the chip clock."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    rec = EdgeRecorder(dut, 0)
+    await load_program(dut, proven_image("uart_echo"))
+    await ClockCycles(dut.clk, UART_BIT_CYCLES * 10 * 9)
+    n_before, sent = len(rec.edges), b"\x00\xff\x55\x80"
+    for error in (0.96, 1.04):
+        for byte in sent:
+            await Timer(3337, "ps")             # drift against the 10 ns clock
+            for level in [0] + [(byte >> b) & 1 for b in range(8)] + [1]:
+                set_ui_bit(dut, 0, level)
+                await Timer(round(UART_BIT_CYCLES * 10000 * error), "ps")
+            await ClockCycles(dut.clk, UART_BIT_CYCLES * 12)
+    echo, widths = decode_uart(rec.edges, UART_BIT_CYCLES, start_index=n_before)
+    assert echo == 2 * sent, f"unexpected echo {echo!r}"
+    assert set(widths) == {0}, "the baud rate of the terminal leaked into the echo"
+
+
+@cocotb.test()
+async def test_i2c_slow_edges(dut):
+    """I2C with the longest rise times of the specification: 300 ns in fast mode."""
+    await run_i2c_read(dut, "i2c_read_fast", "fast", stretch=200, rise=300 // CLK_NS, least_khz=300)
+
+
+@cocotb.test()
+async def test_loader_limits(dut):
+    """Loader: SCK at clk/4, a master that is not synchronous to the chip, a
+    transfer dropped in the middle of a byte, an image that fills the memory.
+    The receipts vouch for every byte, the program for the memory."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    await load_challenge(dut, CHALLENGE)
+    image, log = proven_image("uart_echo"), []
+    full = image + bytes((i * 37 + 11) & 0xFF for i in range(512 - len(image)))
+
+    async def session(name, load, data):
+        r = cocotb.start_soon(read_receipt(dut))
+        await load(data)
+        rec = EdgeRecorder(dut, 0)
+        await ClockCycles(dut.clk, UART_BIT_CYCLES * 10 * 7 + RECEIPT_CYCLES)
+        log.extend([("receipt", await r), ("load", data)])
+        text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+        assert text.endswith(b"Hello\n"), f"{name}: {text!r}"
+
+    async def fastest(data):
+        await load_program(dut, data, half=2)
+
+    async def asynchronous(data):               # SCK = clk/4.6, any phase
+        set_ui_bit(dut, LOAD, 1)
+        await Timer(101, "ns")
+        for byte in data:
+            for i in range(7, -1, -1):
+                set_ui_bit(dut, MOSI, byte >> i & 1)
+                await Timer(23, "ns")
+                set_ui_bit(dut, SCK, 1)
+                await Timer(23, "ns")
+                set_ui_bit(dut, SCK, 0)
+        await Timer(47, "ns")
+        set_ui_bit(dut, LOAD, 0)
+
+    await session("clk/4", fastest, full)
+    # Three bits, then LOAD falls: no byte, no trace in the next load.
+    r = cocotb.start_soon(read_receipt(dut))
+    set_ui_bit(dut, LOAD, 1)
+    for _ in range(3):
+        await ClockCycles(dut.clk, SCK_HALF)
+        set_ui_bit(dut, SCK, 1)
+        await ClockCycles(dut.clk, SCK_HALF)
+        set_ui_bit(dut, SCK, 0)
+    set_ui_bit(dut, LOAD, 0)
+    log.append(("receipt", await r))
+    await session("asynchronous", asynchronous, image)
+    log.append(("receipt", await ask_receipt(dut)))
+    bad, f = pinv_receipt.check(log, CHALLENGE, max_loads=2)
+    assert not bad and not f["overflow"], (bad, f)
+
+
+@cocotb.test()
+async def test_load_during_lock(dut):
+    """LOAD pulsed at every cycle around the LOCK instruction: whoever wins, the
+    program runs afterwards and is locked for good."""
+    # uo[0] <= 1, LOCK, then uo[1] toggles every 20 cycles
+    image = program(li(1, 1), pinv(OUT, 0, 0, 1, 1), pinv(TIMER, LOCK), li(2, 2),
+                    pinv(TIME, rd=3), li(4, 20), pinv(TIMER, SET_TIMER, 0, 3, 4),
+                    pinv(SHIFT, SHIFT_OUT, 5, 1, 1), pinv(SHIFT, SHIFT_OUT, 5, 0, 1), bne(1, 0, 2))
+    await reset(dut)
+    stopped, rec = 0, EdgeRecorder(dut, 1)
+    for moment in range(28):
+        await reset_again(dut)
+        await load_program(dut, image, half=2)
+        await ClockCycles(dut.clk, moment)
+        set_ui_bit(dut, LOAD, 1)
+        await ClockCycles(dut.clk, 40)
+        stopped += int(dut.uo_out.value) & 1 == 0       # still held in reset: LOAD won
+        set_ui_bit(dut, LOAD, 0)
+        await ClockCycles(dut.clk, 80)
+        await load_program(dut, program(HALT), half=2)  # must be ignored
+        seen = len(rec.edges)
+        await ClockCycles(dut.clk, 130)
+        steps = {b[0] - a[0] for a, b in zip(rec.edges[seen:], rec.edges[seen + 1:])}
+        assert steps == {20}, f"LOAD {moment} cycles after the load: {rec.edges[seen:]}"
+    assert 0 < stopped < 28, "the sweep must cover both outcomes"
+
+
+# ---------------------------------------------------------------------------
+# Witness: every fact, and pins used at the wrong moment
+# ---------------------------------------------------------------------------
+
+@cocotb.test()
+async def test_witness_facts(dut):
+    """Witness: a program whose every fact is known in advance."""
+    await reset(dut)
+    await load_challenge(dut, CHALLENGE)
+    image, log = program(
+        pinv(TIMER, LOCK),                                          # so that LOAD only asks for receipts
+        li(1, 4), pinv(OUT, 0, 0, 1, 1), pinv(OUT, 0, 0, 0, 1),     # uo[2] up, down
+        li(1, 0x1000), pinv(DIR, 0, 0, 1, 1), pinv(DIR, 0, 0, 0, 1),    # uio[4] pulled low, released
+        pinv(TIME, rd=1), pinv(WAIT_UNTIL, 0, 0, 1),                # late: 1
+        pinv(TIMER, SET_TIMER, 0, 1, 0), pinv(TIMER, WAIT_TICK),    # late: 2
+        li(2, 9), pinv(SHIFT, SHIFT_IN, 0, 0, 2),                   # late: 3; reads uio[1]
+        li(2, 20), pinv(TIMER, SET_LIMIT, 0, 2),
+        li(2, 4), pinv(WAIT_PIN, 0, 0, 2, 2), HALT), []             # gives up; reads ui[2]
+    await load_and_log(dut, log, image)
+    await ClockCycles(dut.clk, 300)
+    for level in (1, 0, 1, 0, 1, 0):
+        set_ui_bit(dut, 3, level)
+        await ClockCycles(dut.clk, 5)
+    for level in (0x40, 0):
+        dut.uio_in.value = level
+        await ClockCycles(dut.clk, 5)
+    log.append(("receipt", await ask_receipt(dut)))
+    bad, f = pinv_receipt.check(log, CHALLENGE, allow_misses=True, allow_timeouts=True)
+    dut._log.info(f"witness: {f}")
+    assert not bad, bad
+    # LOAD itself, on ui[7], is an input that moves while the locked program runs.
+    assert f["locked"] and f["running"] and f["loads"] == 1 and f["ops"] == 12, f
+    assert f["misses"] == 3 and f["timeouts"] == 1, f
+    assert pinv_receipt.pins(f["read"]) == [2, 9], f
+    assert pinv_receipt.pins(f["moved"]) == [2, 12] and f["out_events"] == 4, f
+    assert pinv_receipt.pins(f["in_moved"]) == [3, 7, 14] and f["in_events"] == 6 + 2 + 1, f
+
+    # LOAD pulses while a receipt is on its way neither disturb it nor add one.
+    asked = cocotb.start_soon(ask_receipt(dut))
+    await ClockCycles(dut.clk, 500)
+    for _ in range(3):
+        set_ui_bit(dut, LOAD, 1)
+        await ClockCycles(dut.clk, 77)
+        set_ui_bit(dut, LOAD, 0)
+        await ClockCycles(dut.clk, 77)
+    log.append(("receipt", await asked))
+    bad, g = pinv_receipt.check(log, CHALLENGE, allow_misses=True, allow_timeouts=True)
+    assert not bad and g["seq"] == f["seq"] + 1, (bad, g)
+    await ClockCycles(dut.clk, 1000)
+    # Cycles are counted one by one: two receipts, a known distance apart.
+    log.append(("receipt", await ask_receipt(dut)))
+    before = pinv_receipt.parse(log[-1][1][:24])["cycles"]
+    start = cocotb.simtime.get_sim_time("ns")
+    log.append(("receipt", await ask_receipt(dut)))
+    first = cocotb.simtime.get_sim_time("ns") - start
+    bad, h = pinv_receipt.check(log, CHALLENGE, allow_misses=True, allow_timeouts=True)
+    assert not bad and h["cycles"] - before == first / 10, (bad, h["cycles"] - before, first)
+
+
+@cocotb.test()
+async def test_witness_challenge_once(dut):
+    """Witness: the challenge gesture (LOAD rising with SCK high) only works once
+    and only before a program. Later it is an ordinary, recorded load."""
+    second = proven_image("uart_echo")
+    await reset(dut)
+    await load_challenge(dut, CHALLENGE)
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_challenge(dut, second)
+    log = [("receipt", await r), ("load", second), ("receipt", await ask_receipt(dut))]
+    bad, f = pinv_receipt.check(log, CHALLENGE)
+    assert not bad and f["loads"] == 1, (bad, f)
+
+    await reset_again(dut)
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_program(dut, second)
+    await r
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_challenge(dut, CHALLENGE)        # too late
+    await r
+    f = pinv_receipt.parse((await ask_receipt(dut))[:24])
+    assert not f["challenged"] and f["loads"] == 2, f
+
+
+@cocotb.test()
+async def test_witness_overflow(dut):
+    """Witness: bytes that come faster than the sponge can take them (SCK at
+    clk/2, twice the limit) are absorbed, or the receipt says so."""
+    await reset(dut)
+    await load_challenge(dut, CHALLENGE)
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_program(dut, bytes(range(1, 65)), half=1)
+    await r
+    facts = pinv_receipt.parse((await ask_receipt(dut))[:24])
+    assert facts["overflow"], facts
+
+
+@cocotb.test()
+async def test_outputs_always_known(dut):
+    """Keep last: in all the tests above, no output was ever X or Z after the
+    first reset (tb.v counts the cycles). The recorders skip unknown values."""
+    checked, unknown = int(dut.checked_cycles.value), int(dut.unknown_cycles.value)
+    dut._log.info(f"{checked} cycles checked, {unknown} with an unknown output")
+    assert checked, "nothing was checked: this test needs the others before it"
+    assert unknown == 0, f"an output was unknown in {unknown} cycles"

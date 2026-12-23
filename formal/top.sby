@@ -18,7 +18,7 @@ smtbmc yices
 
 [script]
 read -formal pinv_io_free.v pinv_loader.v picorv32_free.v
-read -formal -DASCON_FREE pinv_witness.v
+read -formal -DASCON_FREE -DPINV_TOP_FORMAL pinv_witness.v
 read -formal ascon_free.v
 read -formal -DPINV_TOP_FORMAL project.v
 chparam -set MEM_WORDS 4 tt_um_edoouuard_protoemu

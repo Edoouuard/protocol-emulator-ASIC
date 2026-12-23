@@ -4,7 +4,7 @@
  "status": "proven",
  "image_size": 386,
  "image_sha256": "3635c1db1ea4ea0a2a57ec4bf1ba0c2b6a77106cf76b3d29972c1856ff11ec02",
- "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "checker_sha256": "bfdfe1488b394f0460f4b569cb32c312382d048b3b26f3165b5b390b1ef000bc",
  "deadlines": {
   "found": 11,
   "analysed": 11,

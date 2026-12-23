@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install cocotb
-        run: pip install -r test/requirements.txt
+      - name: Install cocotb and the solver used by pinv_prove
+        run: pip install -r test/requirements.txt z3-solver
+      - name: The processor model of pinv_prove gives the same results as the chip
+        run: python3 tools/timing/fuzz_isa.py --count 1000 --seed ${{ github.run_number }}
       - name: Generate random programs (seed = run number)
         run: python3 tools/timing/fuzz_cost.py gen /tmp/fuzz --count 150 --seed ${{ github.run_number }}
       - name: Run them on the RTL

@@ -21,4 +21,6 @@ build i2c_read         i2c_read     BIT_CYCLES=64 EXTRA=-DI2C_LIMIT=1000
 build i2c_read_fast    i2c_read     BIT_CYCLES=64 I2C_FAST=1 EXTRA=-DI2C_LIMIT=1000
 build ws2812           ws2812
 build spi_firewall     spi_firewall BIT_CYCLES=64
+# a cheat with perfect timing, for test_cheat_needs_a_proof
+python3 ../tools/prove_tests/run.py --write-cheat $out/cheat_spi_hardcoded
 rm -rf build

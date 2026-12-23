@@ -16,7 +16,11 @@ Then it applies the evaluator's rules to the facts of the last receipt.
 
     pinv_receipt.py session.jsonl --challenge HEX
         [--allow image.bin ...]     only these programs may have been loaded
-        [--proven]                  every image needs its pinv_check certificate
+        [--proven]                  every image must have proven timing. The proof is
+                                    done again here, from the bytes: no file of the
+                                    agent is trusted
+        [--meets spi_jedec:mode=0]  the last program loaded must be proven to do its
+                                    job, for every input (pinv_prove.py, specs/)
         [--max-loads N]             no silent retries
         [--moved 1,2,3] [--read 1]  output pins that must have moved, input pins
                                     the program must have looked at (0-15)
@@ -158,6 +162,7 @@ def main():
     ap.add_argument("--challenge", required=True, help="hex; the secret loaded after the reset")
     ap.add_argument("--allow", nargs="+", metavar="IMAGE")
     ap.add_argument("--proven", action="store_true")
+    ap.add_argument("--meets", metavar="SPEC[:NAME=INT,...]")
     ap.add_argument("--max-loads", type=int)
     ap.add_argument("--moved", default="")
     ap.add_argument("--read", default="")
@@ -175,17 +180,31 @@ def main():
         e = json.loads(line)
         if "load" in e:
             path = base / e["load"]
-            if a.proven:
-                from pinv_check import verify_cert
-                if not verify_cert(path, path.with_suffix(".proof.json")):
-                    bad.append(f"{e['load']}: no valid timing proof")
             log.append(("load", path.read_bytes()))
+            if a.proven:
+                import pinv_prove
+                try:
+                    pinv_prove.prove_timing(log[-1][1])
+                except pinv_prove.Refused as why:
+                    bad.append(f"{e['load']}: {why}")
         else:
             log.append(("receipt", bytes.fromhex(e["receipt"])))
     allow = [pathlib.Path(p).read_bytes() for p in a.allow] if a.allow else None
     more, f = check(log, challenge, allow, a.max_loads, ints(a.moved), ints(a.read),
                     a.allow_misses, a.allow_timeouts)
     bad += more
+    if a.meets:
+        import pinv_prove
+        name, _, params = a.meets.partition(":")
+        params = {k: int(v, 0) for k, v in (x.split("=") for x in params.split(",") if x)}
+        images = [d for kind, d in log if kind == "load"]
+        try:
+            if not images:
+                raise pinv_prove.Refused("no program was loaded")
+            pinv_prove.prove(images[-1], pinv_prove.load_spec(name), params, say=lambda *_: None)
+            print(f"proven for every input: {name}")
+        except pinv_prove.Refused as why:
+            bad.append(f"{name}: {why}")
     if f:
         print(f"authentic: {f['loads']} load(s), {f['cycles']} cycles run, {f['ops']} PinV instructions, "
               f"{f['misses']} missed deadline(s), {f['timeouts']} timeout(s)")

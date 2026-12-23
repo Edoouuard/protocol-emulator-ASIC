@@ -313,6 +313,18 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 19. Le juge est une preuve
+
+**L'objection.** Une IA peut mentir et cacher son raisonnement. Elle ne doit donc avoir aucune voix dans le verdict. Le témoin donne des faits, mais un fait n'est pas un verdict : un programme peut parler à la mémoire flash, ignorer la réponse et afficher l'identifiant habituel. Il passe les tests et son reçu est propre.
+
+**La réponse.** `pinv_prove.py` ne regarde que les octets du programme. Il l'exécute avec des inconnues à la place des réponses de l'appareil, suit tous les chemins, et demande à deux solveurs indépendants s'il existe une entrée qui rend le programme faux. Le tricheur est refusé en une seconde, avec l'identifiant qui le trahit.
+
+**Le bug trouvé chez nous.** Le programme I2C oubliait qu'un bus s'était bloqué et affichait une valeur comme si de rien n'était. Tous les tests passaient. Corrigé, puis prouvé sur ses 96 chemins.
+
+**Qui vérifie le juge ?** Mille programmes au hasard donnent le même résultat dans son modèle et sur la vraie puce. C'est un indice fort, pas une preuve. Ce qu'il faut encore croire est écrit dans `docs/proof.md`. En premier : la spécification, qu'un humain doit lire.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

@@ -1,0 +1,16 @@
+# The Ascon round of the witness is the one of NIST SP 800-232, for every state.
+[options]
+mode bmc
+depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal pinv_witness.v
+read -formal ascon_round_eq.sv
+prep -top ascon_round_eq
+
+[files]
+../src/pinv_witness.v
+ascon_round_eq.sv

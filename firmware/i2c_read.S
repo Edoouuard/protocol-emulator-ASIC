@@ -71,6 +71,8 @@ _start:
     li   a0, I2C_LIMIT
     SET_LIMIT(a0)
     PIN_IN(zero)                  /* clear the timeout flag */
+    li   s1, 0                    /* every value of PIN_IN is added to s1: reading the
+                                     flag clears it, so it must be kept somewhere */
 
     call i2c_start
     li   a0, ((I2C_ADDR << 1) | 0) << 1 | 1   /* address + write, ACK slot released */
@@ -88,6 +90,7 @@ _start:
     mv   s0, a0
     call i2c_stop
     PIN_IN(a0)                    /* did any wait on SCL give up? */
+    or   a0, a0, s1
     li   a1, PIN_TIMED_OUT
     and  a0, a0, a1
     bnez a0, stuck
@@ -101,6 +104,7 @@ stuck:
 nack:
     call i2c_stop
     PIN_IN(a0)                    /* a stuck bus can look like a NACK */
+    or   a0, a0, s1
     li   a1, PIN_TIMED_OUT
     and  a0, a0, a1
     bnez a0, stuck
@@ -150,7 +154,7 @@ i2c_stop:
  *        read a byte:    (0xFF << 1) | nack  the device sends the first 8
  * Returns a0 = the 8 bits seen on SDA, a5 = the 9th (0 = ACK, 1 = NACK).
  * Called with SCL low; leaves SCL low and SDA released.
- * Clobbers t0, t1, t2.
+ * Clobbers t0, t1, t2; adds what it reads to s1.
  *
  * The bits are kept inverted (1 = drive low) and shifted so that the current
  * one is always at the SDA position: PIN_DIR takes it as it is.
@@ -169,6 +173,7 @@ i2c_xfer:
 1:  AFTER a4                      /* end of the low time */
     SCL_REL
     PIN_IN(t1)                    /* sample SDA */
+    or   s1, s1, t1               /* keep the timeout flag */
     AFTER a3                      /* end of the high time */
     SCL_LOW
     slli a0, a0, 1

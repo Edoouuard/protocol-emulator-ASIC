@@ -325,6 +325,18 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 20. Le pare-feu SPI est prouvé
+
+**Ce que dit la preuve.** L'hôte est l'attaquant : il fait n'importe quoi sur ses broches, à n'importe quelle vitesse, pour toujours. Seules cinq commandes de lecture peuvent atteindre la mémoire flash. C'est une preuve par récurrence : elle vaut après un nombre quelconque de commandes.
+
+**Deux bugs trouvés.** Une commande abandonnée après quelques bits se mélangeait à la suivante : une lecture légitime était perdue et le journal citait une commande que personne n'avait envoyée. Et un indicateur de délai oublié pouvait faire rater une commande. Aucun ne laissait passer une écriture.
+
+**Sabotages.** Huit versions piégées sont refusées, dont une porte dérobée qui s'ouvre à la centième commande bloquée.
+
+**Limites.** La vitesse maximale de l'hôte est testée, pas prouvée. Une commande envoyée pendant l'écriture du journal est bloquée sans être notée. Voir `docs/proof.md`.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

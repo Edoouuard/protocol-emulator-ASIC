@@ -16,8 +16,8 @@ And because programs like these are increasingly written by AI agents, the chip 
 | Memory | 512 bytes of program and data |
 | Protocols demonstrated | UART, SPI modes 0-3, I2C, WS2812 LEDs, an SPI bus firewall |
 | Programs | 119 to 380 bytes each, in assembly |
-| Functional proofs | SPI, I2C and UART programs: correct for every input, two solvers, 11 cheats refused |
-| Tests | 20 end-to-end tests, RTL and gate level |
+| Functional proofs | SPI, I2C, UART and firewall programs: correct for every input, two solvers, 19 cheats refused |
+| Tests | 21 end-to-end tests, RTL and gate level |
 | Formal proofs | pin/timing unit, non-interference, loader, witness, top level |
 | Mutation check | 25 injected bugs, 25 caught with a counterexample |
 | Timing checker | 10 programs built to fool it, 10 refused |
@@ -90,7 +90,7 @@ The SPI and I2C drivers got much faster after the layout was finished, with no c
 
 The firewall came after the design was done, and needed no hardware change. WS2812 needed one new instruction, `PULSE`, which serves every pulse-width code, not just this one; the demo itself is 128 bytes. That is the test of flexibility I care about: a new protocol is a new program, not a new chip.
 
-The firewall is the demo I find most interesting. PinV sits between a microcontroller and the flash that holds its firmware. Reads go through. Write enable, page program and erase are dropped before the flash sees a single bit, and logged on the UART. The firewall locks itself, so a compromised host cannot reload PinV to remove it. It keeps the flash deselected during a reload, and it bounds every wait, so a host that stops mid-byte cannot hang it.
+The firewall is the demo I find most interesting. PinV sits between a microcontroller and the flash that holds its firmware. Reads go through. Write enable, page program and erase are dropped before the flash sees a single bit, and logged on the UART. The firewall locks itself, so a compromised host cannot reload PinV to remove it. It keeps the flash deselected during a reload. A command abandoned half-way is forgotten as soon as the host deselects, and a host that stops mid-byte only blocks itself: the flash stays out of reach.
 
 ## Verification
 
@@ -138,7 +138,7 @@ This caught a bug in a proof. One of my properties was always true: in Verilog, 
 
 ### 4. End-to-end tests, at RTL and gate level
 
-Twenty cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
+Twenty-one cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
 
 ### What each layer caught
 
@@ -168,7 +168,9 @@ Facts are not a verdict. A program can talk to the flash, ignore the answer and 
 
 So the verdict is a proof. `tools/pinv_prove.py` takes the raw bytes, runs them with unknowns in place of the device's answers, follows every path, and asks two independent solvers for an input that makes the program wrong. That cheat is refused in a second, with the ID that exposes it. So is a program that is right for every flash but one, and one that echoes 200 bytes correctly before it lies. No AI takes part in the decision, and nothing the author says is used.
 
-It also found a real bug in my own I2C program: after a stalled bus, it could print a value as if nothing had happened. Every test had passed.
+The firewall gets the strongest statement. The host is the attacker: it moves its pins in any way, at any speed, for ever. The proof says that only five read commands can ever reach the flash. A back door that opens after 100 blocked commands is refused.
+
+The proofs also found real bugs in my own programs, with every test passing. After a stalled bus, the I2C program could print a value as if nothing had happened. After an abandoned command, the firewall mixed its bits with the next one and lost a legitimate read.
 
 The chain is now complete: these bytes are proven right for every input, and the witness says these bytes are the ones that were loaded. [proof.md](proof.md) lists what still has to be trusted, starting with the specification, which a person must read.
 
@@ -184,7 +186,7 @@ It has limits, and [witness.md](witness.md) lists them. It reports facts, not in
 | Control lines glitch during a reload | `SET_IDLE` | proven; tested |
 | Timing side channel on the pins | deadline-anchored I/O | proven (non-interference) |
 | An agent lies about what ran | witness: signed receipts | facts and secrecy of the challenge proven; forgeries tested |
-| A host sends write or erase commands to its flash | `spi_firewall.S` | tested |
+| A host sends write or erase commands to its flash | `spi_firewall.S` | proven, for any host behaviour |
 
 Out of scope: physical attacks (glitching, fault injection, power analysis), PicoRV32 itself (reused, not re-proven), properties I did not think of, and protocol-level loss (the UART echo cannot receive while it transmits).
 

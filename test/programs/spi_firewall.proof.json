@@ -2,8 +2,8 @@
  "format": "pinv-proof-1",
  "elf": "build/spi_firewall.elf",
  "status": "proven",
- "image_size": 347,
- "image_sha256": "1b3e94507ea6f844fd449a65cc0c8857039639f03b97d24fafcb4008a592f663",
+ "image_size": 353,
+ "image_sha256": "fcbc7b1dbd6b4400a5f2ae53e9e784404a73d8951633857bcdee4c19221df336",
  "checker_sha256": "bfdfe1488b394f0460f4b569cb32c312382d048b3b26f3165b5b390b1ef000bc",
  "deadlines": {
   "found": 2,
@@ -12,16 +12,16 @@
   "unreachable": 1,
   "list": [
    {
-    "at": "0x11e",
-    "anchor": "0x114",
-    "worst": 18,
+    "at": "0x124",
+    "anchor": "0x11a",
+    "worst": 16,
     "deadline": 64,
     "declared": 64
    },
    {
-    "at": "0x126",
-    "anchor": "0x11e",
-    "worst": 14,
+    "at": "0x12c",
+    "anchor": "0x124",
+    "worst": 13,
     "deadline": 64,
     "declared": 64
    }

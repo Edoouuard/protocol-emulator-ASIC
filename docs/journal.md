@@ -325,11 +325,23 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
-## Étape 20. Ce qu'un programme ne pourra jamais faire
+## Étape 20. Le pare-feu SPI est prouvé
+
+**Ce que dit la preuve.** L'hôte est l'attaquant : il fait n'importe quoi sur ses broches, à n'importe quelle vitesse, pour toujours. Seules cinq commandes de lecture peuvent atteindre la mémoire flash. C'est une preuve par récurrence : elle vaut après un nombre quelconque de commandes.
+
+**Deux bugs trouvés.** Une commande abandonnée après quelques bits se mélangeait à la suivante : une lecture légitime était perdue et le journal citait une commande que personne n'avait envoyée. Et un indicateur de délai oublié pouvait faire rater une commande. Aucun ne laissait passer une écriture.
+
+**Sabotages.** Huit versions piégées sont refusées, dont une porte dérobée qui s'ouvre à la centième commande bloquée.
+
+**Limites.** La vitesse maximale de l'hôte est testée, pas prouvée. Une commande envoyée pendant l'écriture du journal est bloquée sans être notée. Voir `docs/proof.md`.
+
+---
+
+## Étape 21. Ce qu'un programme ne pourra jamais faire
 
 **L'angle mort.** La preuve de l'étape 19 dit que le programme fait son travail. Elle ne dit pas qu'il ne fait rien d'autre. Un piège lit correctement la mémoire flash pour tous les identifiants, et lève en plus une broche cachée quand un octet vaut `0x5A`. La preuve l'accepte.
 
-**La réponse.** Une politique de quatre règles, écrite par un humain : broches autorisées, broches à ne jamais forcer à 1, attentes bornées, verrouillage permis ou non. `pinv_guard.py` la prouve à partir des octets, pour toutes les entrées. Cela couvre aussi les LED et le pare-feu, qui n'ont pas de preuve fonctionnelle.
+**La réponse.** Une politique de quatre règles, assez courte pour être relue par un humain : broches autorisées, broches à ne jamais forcer à 1, attentes bornées, verrouillage permis ou non. `pinv_guard.py` la prouve à partir des octets, pour toutes les entrées. Cela couvre aussi les LED, qui n'ont pas de preuve fonctionnelle.
 
 **Deux personnes.** `pinv_gate.py` ne libère un programme que si toutes les preuves tiennent et si deux clés différentes ont signé. Deux signatures sur un tricheur ne suffisent pas : la preuve le refuse quand même.
 
@@ -337,7 +349,7 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
-## Étape 21. Cinq protocoles de plus, et des outils attaqués
+## Étape 22. Cinq protocoles de plus, et des outils attaqués
 
 **La flexibilité.** C'est le premier critère du jury. JTAG, SWD, émission CAN, cible I2C et réception PS/2 ont été ajoutés comme de simples programmes. Le jeu d'instructions n'a pas changé.
 

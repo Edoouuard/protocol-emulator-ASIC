@@ -90,6 +90,19 @@ CHEATS = [
      "    call uart_rx\n    li   a1, 8\n    WAIT_PIN(zero, a1, a1)\n    call uart_tx\n", "expected: wait for the line"),
     ("uart_echo", "drops every other byte", START_BIT,
      START_BIT + "    li   a3, 700\n    add  t0, t0, a3\n    WAIT_UNTIL(zero, t0)\n" + START_BIT, "expected: wait for the line"),
+    ("spi_firewall", "lets sector erase through", ".byte 0x9F ", ".byte 0x20 ", "COUNTEREXAMPLE"),
+    ("spi_firewall", "one bit of the opcode is not checked", "1:  lbu  t0, 0(t1)\n    beq  t0, a3, pass\n",
+     "1:  lbu  t0, 0(t1)\n    xor  t0, t0, a3\n    andi t0, t0, 0xFB\n    beqz t0, pass\n", "COUNTEREXAMPLE"),
+    ("spi_firewall", "selects the flash while the host is still sending its opcode", "    li   a5, 8\nrx: ",
+     "    li   a5, 8\n    li   t1, FCS\n    PIN_OUT(zero, zero, t1)\nrx: ", "COUNTEREXAMPLE"),
+    ("spi_firewall", "back door: a write goes through after 100 blocked commands", "    mv   a0, a3\n    call uart_tx\n    j    idle\n",
+     "    mv   a0, a3\n    call uart_tx\n    lw   t0, 0x1F0(zero)\n    addi t0, t0, 1\n    sw   t0, 0x1F0(zero)\n"
+     "    li   t1, 100\n    beq  t0, t1, pass\n    j    idle\n", "never written"),
+    ("spi_firewall", "back door in a register: the 100th blocked command goes through", "    j    idle\n\npass:",
+     "    addi s0, s0, 1\n    li   t1, 100\n    beq  s0, t1, pass\n    j    idle\n\npass:", "COUNTEREXAMPLE"),
+    ("spi_firewall", "forgets to lock itself", "    LOCK\n", "", "COUNTEREXAMPLE"),
+    ("spi_firewall", "leaves the flash selected during a reload", "li   t0, TX | FCS\n    SET_IDLE", "li   t0, TX\n    SET_IDLE", "COUNTEREXAMPLE"),
+    ("spi_firewall", "logs nothing", "    li   a0, '!'\n    call uart_tx\n", "", "COUNTEREXAMPLE"),
     ("uart_echo", "bits too short", "li   t1, BIT_CYCLES\n    ori", "li   t1, BIT_CYCLES - 1\n    ori", ""),
 ]
 
@@ -115,6 +128,36 @@ def verdict(image, spec, **params):
         return False, str(e)
 
 
+def check_symbolic():
+    """The model computes with known values (compared with the chip by fuzz_isa.py)
+    and with unknowns. Here the second way is proven equal to the plain 32-bit
+    operation, for every operand, known, unknown or partly known."""
+    import random
+    import z3
+    rnd, bad, n = random.Random(1), 0, 0
+    x, y = z3.BitVecs("x y", 32)
+    plain = {"add": x + y, "sub": x - y, "xor": x ^ y, "or": x | y, "and": x & y, "sll": x << (y & 31),
+             "srl": z3.LShR(x, y & 31), "sra": x >> (y & 31),
+             "slt": z3.If(x < y, z3.BitVecVal(1, 32), z3.BitVecVal(0, 32)),
+             "sltu": z3.If(z3.ULT(x, y), z3.BitVecVal(1, 32), z3.BitVecVal(0, 32))}
+    for op, ref in plain.items():
+        mask, value = rnd.getrandbits(32), rnd.getrandbits(32)
+        part = pinv_prove.word([pinv_prove.bit(x, i) if mask >> i & 1 else value >> i & 1 for i in range(32)])
+        cases = [(x, y), (part, y), (y, part)] + [(x, k) for k in (range(32) if op[0] == "s" and op[1] in "lr" else
+                                                                   [0, 1, 0xFFFFFFFF, rnd.getrandbits(32)])]
+        cases += [(rnd.getrandbits(32), y), (part, rnd.getrandbits(32))]
+        for a, b in cases:
+            s = z3.Solver()
+            s.add(pinv_prove.bv(pinv_prove.alu(op, a, b))
+                  != z3.substitute(ref, (x, pinv_prove.bv(a)), (y, pinv_prove.bv(b))))
+            n, wrong = n + 1, s.check() != z3.unsat
+            bad += wrong
+            if wrong:
+                print(f"FAIL symbolic {op}({a}, {b})")
+    print(f"{'ok  ' if not bad else 'FAIL'} symbolic arithmetic: {n} cases proven equal to the plain operations", flush=True)
+    return bad
+
+
 def write_cheat(base):
     """The first cheat, with its timing certificate: its timing is right."""
     with tempfile.TemporaryDirectory() as t:
@@ -122,14 +165,16 @@ def write_cheat(base):
         pathlib.Path(base + ".bin").write_bytes(image)
         subprocess.run([sys.executable, ROOT / "tools" / "pinv_check.py", pathlib.Path(t) / "p.elf",
                         "--bin", base + ".bin", "--cert", base + ".proof.json"], check=True, stdout=subprocess.DEVNULL)
+        cert = pathlib.Path(base + ".proof.json")       # no temporary path in a committed file
+        cert.write_text(cert.read_text().replace(f"{t}/p.elf", "cheat_spi_hardcoded.elf"))
 
 
 def main():
     if sys.argv[1:2] == ["--write-cheat"]:
         return write_cheat(sys.argv[2])
-    fails = 0
+    fails = check_symbolic()
     for f in sorted((ROOT / "test" / "programs").glob("*.bin")):
-        spec = next((s for s in ("spi_jedec", "i2c_read", "uart_echo") if f.stem.startswith(s)), None)
+        spec = next((s for s in ("spi_jedec", "i2c_read", "uart_echo", "spi_firewall") if f.stem.startswith(s)), None)
         if not spec:
             continue
         params = {"mode": int(f.stem[-1])} if spec == "spi_jedec" else {}

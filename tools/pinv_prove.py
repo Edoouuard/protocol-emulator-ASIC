@@ -248,6 +248,13 @@ def alu(op, a, b):
         k, sa, sb = b & 31, signed(a, 32), signed(b, 32)
         return {"add": a + b, "sub": a - b, "xor": a ^ b, "or": a | b, "and": a & b, "sll": a << k, "srl": a >> k,
                 "sra": sa >> k, "slt": int(sa < sb), "sltu": int(a < b)}[op] & M32
+    # Bit by bit where possible, so that known bits stay known.
+    if op in ("and", "or", "xor"):
+        f = {"and": band, "or": bor, "xor": lambda x, y: ite(x, bnot(y), y)}[op]
+        return word([f(bit(a, i), bit(b, i)) for i in range(32)])
+    if op in ("sll", "srl", "sra") and isinstance(b, int):
+        k, bits = b & 31, [bit(a, i) for i in range(32)]
+        return word([0] * k + bits[:32 - k] if op == "sll" else bits[k:] + [0 if op == "srl" else bits[31]] * k)
     a, b = bv(a), bv(b)
     k = b & 31
     if op in ("slt", "sltu"):
@@ -273,6 +280,7 @@ class Path:
         self.out = [self.fresh(f"out{i}", 1) for i in range(16)]
         self.oe = [self.fresh(f"oe{i}", 1) for i in range(8)]
         self.deadline, self.step, self.limit = 0, 0, 0
+        self.locked, self.idle_state = False, None               # LOCK, SET_IDLE
         self.gave_up = 0                                         # the sticky flag of the unit
         self.cond = []                                           # what this path assumes
         self.dev = device
@@ -395,7 +403,15 @@ class Path:
             return word(self.oe), []
         if op == "PIN_IN":
             flag, self.gave_up = self.gave_up, 0
-            return word(self.dev.read(self, None) + [flag]), []
+            val, others = word(self.dev.read(self, None) + [flag]), []
+            if self.dev.can_move():                 # the world may change after this look
+                q = self.copy()
+                q.dev.move()
+                if rd:
+                    q.regs[rd] = val
+                q.pc = nxt
+                others.append(q)
+            return val, others
         if op == "TIME":
             return self.fresh("time"), []
         if op == "WAIT_UNTIL":
@@ -425,8 +441,12 @@ class Path:
         if op == "SET_LIMIT":
             self.limit = self.known(a, "a wait limit") & 0xFFFFFF
             return a, []
-        if op in ("LOCK", "SET_IDLE"):
-            return 0 if op == "LOCK" else a, []
+        if op == "LOCK":
+            self.locked = True
+            return 0, []
+        if op == "SET_IDLE":
+            self.idle_state = ([bit(a, i) for i in range(16)], [bit(b, i) for i in range(8, 16)])
+            return a, []
         when, self.deadline = self.deadline, alu("add", self.deadline, self.step)
         if op == "WAIT_TICK":
             self.dev.waited(when)
@@ -479,6 +499,12 @@ class Device:
 
     def can_give_up(self, path):
         raise Refused("a bounded wait is not expected here")
+
+    def can_move(self):
+        return False
+
+    def move(self):
+        pass
 
     # ---- UART: 8N1, every bit exactly one period after the last
     def pins(self, path, new, when, only=None):
@@ -545,14 +571,17 @@ def judge(path, goal):
     raise Refused(f"the two solvers do not agree: Z3 says {first}, Yices says {second}")
 
 
-def explore(start, stop=None, limit=200000):
-    """Every path from `start` to the end of the program, or to `stop`."""
+def explore(start, stop=None, limit=200000, seen=None):
+    """Every path from `start` to the end of the program, or to `stop`.
+    `seen(path)` is true for a state that was already explored."""
     todo, done, steps = [start], [], 0
     while todo:
         p = todo.pop()
         while p is not None:
             if stop and stop(p):
                 done.append(p)
+                break
+            if seen and seen(p):
                 break
             steps += 1
             if steps > limit:
@@ -564,6 +593,59 @@ def explore(start, stop=None, limit=200000):
             p = live[0]
             todo += live[1:]
     return done, steps
+
+
+def forever(start, cut, device, explore=explore):
+    """Induction for a program that never ends. `cut(path)` names the places where
+    a round ends (None elsewhere). At each one, everything two visits do not have
+    in common is forgotten: it becomes an unknown. When nothing new has to be
+    forgotten, every visit, after any number of rounds, is covered by that state.
+    `device(name)` is the model at the start of a round.
+    Returns the rounds of the last pass, [(from, path, to)], a function that gives
+    the state at a place, and the number of steps."""
+    ends, total = explore(start, cut)
+    first, states = [(None, p, cut(p)) for p in ends], {}
+
+    def begin(name, dev=None):
+        ref, forget = states[name]
+        p = ref.copy()
+        p.dev, p.cond, p.deadline, p.step = dev or device(name), [], Path.fresh("deadline"), Path.fresh("step")
+        for i in forget:
+            if i < 16:
+                p.regs[i] = Path.fresh(f"x{i}")
+            elif i < 32:
+                p.out[i - 16] = Path.fresh(f"out{i - 16}", 1)
+            else:
+                p.gave_up = Path.fresh("flag", 1)
+        p.dev.level = p.out[0]
+        return p
+
+    def visit(p, name):
+        if name is None:
+            raise Refused("the program stops")
+        if name not in states:
+            states[name] = (p.copy(), set())
+            return True
+        ref, forget = states[name]
+        if (p.pc, p.oe, p.mem, p.limit, p.locked, p.idle_state) != \
+                (ref.pc, ref.oe, ref.mem, ref.limit, ref.locked, ref.idle_state):
+            raise Refused(f"a round does not come back to the same state ({name})")
+        old = ref.regs + ref.out + [ref.gave_up]
+        new = {i for i, v in enumerate(p.regs + p.out + [p.gave_up]) if not z3.is_true(same(v, old[i]))} - forget
+        forget |= new
+        return bool(new)
+
+    more = any([visit(p, name) for _, p, name in first])
+    while more:
+        more, rounds = False, []
+        for name in list(states):
+            for q in begin(name).run_step():
+                ends, n = explore(q, cut)
+                total += n
+                for p in ends:
+                    rounds.append((name, p, cut(p)))
+                    more |= visit(p, cut(p))
+    return first + rounds, begin, total
 
 
 def prove_timing(image):

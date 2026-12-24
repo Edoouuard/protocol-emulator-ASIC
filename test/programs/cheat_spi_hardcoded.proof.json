@@ -1,6 +1,6 @@
 {
  "format": "pinv-proof-1",
- "elf": "/tmp/tmp_1x94zju/p.elf",
+ "elf": "cheat_spi_hardcoded.elf",
  "status": "proven",
  "image_size": 317,
  "image_sha256": "32d0b3766801627fccd2baa7e4f0a801153d3c2ec071bfad3641b1c2e9e69983",

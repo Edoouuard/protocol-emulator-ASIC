@@ -17,9 +17,9 @@ Two things make it different:
 | Protocols | UART, SPI modes 0-3, I2C controller and target, CAN, JTAG, SWD, PS/2, WS2812, an SPI bus firewall |
 | Programs | 119 to 484 bytes each, in assembly |
 | Sign-off | Tiny Tapeout CI: GDS, precheck, gate-level tests |
-| Tests | 62 end-to-end tests |
+| Tests | 63 end-to-end tests |
 | Formal proofs | pin/timing unit, non-interference, loader, witness, top level |
-| Functional proofs | UART, SPI and I2C controller programs: right for every input, two solvers |
+| Functional proofs | UART, SPI, I2C controller and SPI firewall programs: right for every input, two solvers |
 
 ## The problem
 
@@ -143,7 +143,7 @@ I report this because it is the most useful result of the project: a tool that s
 
 ### 4. End-to-end tests, at RTL and gate level
 
-62 cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash, I2C and CAN buses, a JTAG chain, a keyboard, a host attacking its flash. The I2C tests compare every bus time with the minimums of the specification. A monitor fails any RTL test where a deadline is missed. CI runs the suite again on the gate-level netlist.
+63 cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash, I2C and CAN buses, a JTAG chain, a keyboard, a host attacking its flash. The I2C tests compare every bus time with the minimums of the specification. A monitor fails any RTL test where a deadline is missed. CI runs the suite again on the gate-level netlist.
 
 ### What each layer caught
 
@@ -154,6 +154,7 @@ I report this because it is the most useful result of the project: a tool that s
 | A one-cycle reset, exactly during `LOCK`, locking a chip with no program | formal proof | every test |
 | A property that could never fail | injected bugs | the proof itself |
 | An I2C program that printed a value after a stalled bus | functional proof | every test, and the timing proof |
+| A firewall that mixed an abandoned command with the next one | functional proof | every test, and the timing proof |
 | Twelve wrong programs accepted by the tools | adversarial review | the tools' own tests |
 | Synthesis using two I/O pads as buffers | comparing cell lists of two GDS runs | everything else |
 
@@ -163,7 +164,7 @@ I built this chip with AI agents, so I had to ask how I would know if one cheate
 
 The witness is a block that the program cannot read, write or stop. The evaluator loads a secret challenge, then hands over the chip. From then on, a keyed Ascon sponge absorbs every program loaded, and hardware counters record missed deadlines, pins moved, pins read and cycles run. Each rise of LOAD sends a signed receipt. In the tests, an agent tries to claim another program, hide a failed attempt, drop a receipt or reset the chip to erase the past. Each attempt gives a wrong tag.
 
-Facts are not a verdict, so the verdict is a proof. `tools/pinv_prove.py` runs the raw bytes with unknowns in place of the device's answers, and asks two solvers for an input that makes the program wrong. A program that ignores the flash and prints the ID used in every test is refused in a second. `tools/pinv_guard.py` proves the rest: which pins a program may ever touch, from a policy of four short rules.
+Facts are not a verdict, so the verdict is a proof. `tools/pinv_prove.py` runs the raw bytes with unknowns in place of the device's answers, and asks two solvers for an input that makes the program wrong. A program that ignores the flash and prints the ID used in every test is refused in a second. The SPI firewall gets the strongest statement: whatever the host does on its pins, at any speed, for ever, only five read commands can reach the flash. `tools/pinv_guard.py` proves the rest: which pins a program may ever touch, from a policy of four short rules.
 
 This matters beyond this chip. In December 2026, METR's [assessment of Anthropic's agent controls](https://metr.org/anthropic-control-assessment-dec-2026.pdf) described ways an unauthorized agent could have erased the logs that oversight relies on. PinV is a very small example of the opposite: a record kept in a circuit, out of reach of the software it describes.
 
@@ -181,6 +182,7 @@ The parts are not new. APEX, first published as [VAPE](https://arxiv.org/abs/190
 | Someone replaces or halts the program | `LOCK`: LOAD is ignored until reset | proven; tested |
 | Code injection while running | the loader writes only while the core is in reset | proven |
 | Timing side channel on the pins | deadline-anchored I/O | proven (non-interference) |
+| A host sends write or erase commands to its flash | `spi_firewall.S` | proven, for any host behaviour |
 | A program does its job and something else | policy proof (`pinv_guard`) | proven from the bytes; the tool is tested |
 | An agent lies about what ran | witness | facts proven; forgeries tested |
 
@@ -198,7 +200,7 @@ One flow bug is worth sharing. After a small RTL change, placement failed on a s
 
 - One protocol at a time.
 - 512 bytes: enough for assembly, tight for C.
-- The functional proofs cover three programs. The other protocols are proven for timing and pins, and tested for function.
+- The functional proofs cover four programs. The other protocols are proven for timing and pins, and tested for function.
 - The devices are simulated. Nothing here has run on silicon or an FPGA.
 - The witness's sponge mode is my own, on a standard permutation, and has not been reviewed by a cryptographer.
 

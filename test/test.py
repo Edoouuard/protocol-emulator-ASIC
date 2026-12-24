@@ -852,6 +852,32 @@ async def test_spi_firewall(dut):
     assert data == SPI_JEDEC_ID, "firewall stopped by the LOAD pin"
 
 
+@cocotb.test()
+async def test_firewall_abandoned_command(dut):
+    """A host that gives up after 4 bits, then sends a normal read at once: the
+    read must work. Found by tools/pinv_prove.py, not by a test."""
+    await reset(dut)
+    set_ui_bit(dut, 4, 1)
+    rec = EdgeRecorder(dut, 0)
+    flash = FlashMemory(dut)
+    await load_program(dut, proven_image("spi_firewall"))
+    await ClockCycles(dut.clk, 200)
+    set_ui_bit(dut, 4, 0)
+    await ClockCycles(dut.clk, FW_HALF)
+    for _ in range(4):
+        set_ui_bit(dut, 2, 1)
+        await ClockCycles(dut.clk, FW_HALF)
+        set_ui_bit(dut, 2, 0)
+        await ClockCycles(dut.clk, FW_HALF)
+    set_ui_bit(dut, 4, 1)
+    await ClockCycles(dut.clk, FW_HALF)
+    jedec = await host_transfer(dut, [0x9F], 3)
+    await ClockCycles(dut.clk, UART_BIT_CYCLES * 25)
+    log, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+    assert (jedec, flash.commands, log) == (SPI_JEDEC_ID, [0x9F], b""), \
+        f"after an abandoned command: ID {jedec}, flash saw {flash.commands}, log {log!r}"
+
+
 # ---------------------------------------------------------------------------
 # Witness: receipts the program cannot forge, and an agent that tries to cheat
 # ---------------------------------------------------------------------------

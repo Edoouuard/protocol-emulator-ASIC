@@ -23,7 +23,7 @@ A policy is four rules, short enough for a person to check, fixed before the pro
 python3 tools/pinv_guard.py image.bin --policy policies/spi_jedec.json
 ```
 
-`tools/pinv_guard.py` proves the rules from the raw bytes, for every input and every device. It needs no model of the device, and it covers programs that never end. So the WS2812 demo and the SPI firewall, which have no functional proof, have this one. It also refuses jumps and stores whose target is not certain, and code that can overwrite itself.
+`tools/pinv_guard.py` proves the rules from the raw bytes, for every input and every device. It needs no model of the device, and it covers programs that never end. So a program without a functional proof, like the WS2812 demo or the newer protocols, still has this one. It also refuses jumps and stores whose target is not certain, and code that can overwrite itself.
 
 A policy says which pins, not which messages. That a program sends no erase command to a flash is a matter for its specification.
 

@@ -144,15 +144,15 @@ All are in `firmware/` and are tested end to end against simulated devices (`tes
 
 ### Protocols added without touching the circuit
 
-These five programs were written after the circuit was finished: `src/` and `formal/` did not change. The device models in `test/test_protocols.py` follow each protocol's specification, not the program, and each protocol has a wrong build (`*_wrong.bin`) that its test must refuse. Every program has a policy in `policies/`, proven by `pinv_guard`.
+These five programs were written after the circuit was finished: the instruction set and the pin unit did not change. The device models in `test/test_protocols.py` follow each protocol's specification, not the program, and each protocol has a wrong build (`*_wrong.bin`) that its test must refuse. Every program has a policy in `policies/`, proven by `pinv_guard`.
 
 | Program | Size | Pins | What it does | Limits |
 |---|---|---|---|---|
 | `jtag_idcode.S` | 222 bytes | TCK/TMS/TDI `uo[1..3]`, TDO `ui[1]` | JTAG controller: resets the TAPs from any state, prints the IDCODE of every device of a chain, `-` for a device without one, `!` for an empty chain | timing proven for `CLK_HALF` ≥ 24 (833 kHz at 40 MHz), default 40 (500 kHz) |
 | `swd_dpidr.S` | 294 bytes | SWCLK `uo[1]`, SWDIO `uio[0]` | SWD controller: line reset, JTAG-to-SWD switch, reads DPIDR; reports a missing port, WAIT, FAULT and parity errors | same clock routine and limit as JTAG; no wake-up from the dormant state |
 | `can_send.S` | 484-490 bytes | TXD `uio[2]`, RXD `ui[1]`, external transceiver | CAN 2.0A transmitter fed by the UART: any 11-bit identifier, 0-8 bytes or RTR; CRC-15, bit stuffing, arbitration, ACK check, error flags, up to 3 attempts | timing proven for `CAN_BIT` ≥ 80 (500 kbit/s at 40 MHz); 1 Mbit/s is out of reach. No reception, no error counters, no resynchronisation inside a frame |
-| `i2c_target.S` | 300 bytes | SDA `uio[0]`, SCL `uio[1]`, outputs `uo[0..6]`, inputs `ui[0..6]` | I2C **target** at address 0x27, an I/O expander: a write sets the outputs, a read returns the inputs; repeated START, STOP anywhere, stopped clock | 100 kHz without clock stretching: SDA moves exactly `I2C_HOLD` cycles after the chip sees SCL fall, proven for ≥ 77 (default 80); 2.8 µs after the real edge in simulation, 3.45 µs allowed. Too slow for 400 kHz |
-| `ps2_receive.S` | 222 bytes | DATA `uio[0]`, CLK `uio[1]` | PS/2 host: receives bytes, checks start, parity and stop bits, prints them; holds the device while it prints | the device gives the clock; tested at the highest rate of the specification, 16.7 kHz. Receives only |
+| `i2c_target.S` | 308 bytes | SDA `uio[0]`, SCL `uio[1]`, outputs `uo[0..6]`, inputs `ui[0..6]` | I2C **target** at address 0x27, an I/O expander: a write sets the outputs, a read returns the inputs; repeated START, STOP anywhere, stopped clock | 100 kHz without clock stretching: SDA moves exactly `I2C_HOLD` cycles after the chip sees SCL fall, proven for ≥ 77 (default 80); 2.8 µs after the real edge in simulation, 3.45 µs allowed. Too slow for 400 kHz |
+| `ps2_receive.S` | 234 bytes | DATA `uio[0]`, CLK `uio[1]` | PS/2 host: receives bytes, checks start, parity and stop bits, prints them; holds the device while it prints | the device gives the clock; tested at the highest rate of the specification, 16.7 kHz. Receives only |
 
 The sizes are those of the test images, which use a short UART bit. For CAN, `CAN_BIT` = 160 (250 kbit/s) and 320 (125 kbit/s) are also proven; the test suite simulates the frames at 500 kbit/s. CAN TXD is a `uio` pin on purpose: `uio` pins are released during a chip reset, so with a pull-up on TXD an unprogrammed chip leaves the bus recessive. The `uo` pins would hold it dominant.
 

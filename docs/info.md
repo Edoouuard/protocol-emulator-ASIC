@@ -14,7 +14,7 @@ Every rise of LOAD also sends a 32-byte receipt on `uo[7]` (UART at clk/16, 2.5 
 
 With the UART demo (`firmware/uart_echo.S`), connect a 3.3 V UART adapter: TX on `uo[0]`, RX on `ui[0]`. The chip prints `Hello` and echoes each received character. The baud rate is `clock / BIT_CYCLES`, set when the program is built.
 
-Other demos in `firmware/`: SPI flash JEDEC ID (`spi_jedec.S`), I2C register read (`i2c_read.S`), a WS2812 LED chain on `uo[1]` (`ws2812.S`), and an SPI bus firewall between a host and a flash (`spi_firewall.S`).
+Other programs in `firmware/`: JTAG, SWD, CAN transmit, I2C target and PS/2 (pins in [architecture.md](architecture.md)), SPI flash JEDEC ID (`spi_jedec.S`), I2C register read (`i2c_read.S`), a WS2812 LED chain on `uo[1]` (`ws2812.S`), and an SPI bus firewall between a host and a flash (`spi_firewall.S`).
 
 ## External hardware
 

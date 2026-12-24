@@ -10,7 +10,7 @@ REFUSED: at 0x28: writes pin(s) uo[5], which the policy does not allow
 
 ## 1. A policy, proven
 
-A policy is four rules that a person writes before the program exists (`policies/*.json`):
+A policy is four rules, short enough for a person to check, fixed before the program is judged (`policies/*.json`):
 
 | Rule | Meaning |
 |---|---|
@@ -62,6 +62,6 @@ Two more tests, also in CI, compare the tool with the RTL of the chip. `fuzz_ste
 - **`pinv_guard` is not itself proven.** It was written with an AI and is tested, not verified. It shares its instruction decoder with `pinv_prove`.
 - **An earlier program leaves traces.** The state it chose with `SET_IDLE` stays on the pins until the next program changes it, or until a chip reset. So a program with `open_drain` pins must write them low first, before any jump and any other PinV instruction, or it is refused. For those first cycles, and on pins outside its policy, the levels are those of the earlier program.
 - **`limited_wait_pin` is about one instruction.** A loop that reads a pin again and again, or a `WAIT_UNTIL` a minute away, is not refused.
-- **A policy can be too wide.** It is the file to read first.
+- **A policy can be too wide.** It is the file to read first. The policies in this repository were drafted with an AI, like the programs.
 - **Two keys are not two people.** The evaluator decides who is in the signers file, and must keep it, the tools and the policies out of the author's reach.
 - **A message can hide in timing or data on an allowed pin.** The policy limits where a program acts, not everything it could encode there.

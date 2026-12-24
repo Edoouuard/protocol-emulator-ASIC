@@ -337,6 +337,16 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 21. Cinq protocoles de plus, et des outils attaqués
+
+**La flexibilité.** C'est le premier critère du jury. JTAG, SWD, émission CAN, cible I2C et réception PS/2 ont été ajoutés comme de simples programmes. Le jeu d'instructions n'a pas changé.
+
+**L'attaque.** Un agent qui n'avait pas écrit les outils a cherché des programmes faux acceptés à tort. Il en a trouvé douze, dont un qui envoyait un effacement à la flash. Deux bugs du témoin ont aussi été trouvés : le dernier cycle d'un programme était perdu, et un reçu pouvait être falsifié après deux chargements trop rapprochés. Tout est corrigé.
+
+**À retenir.** Un outil qui dit « prouvé » est lui-même un programme. Il lui faut un adversaire.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

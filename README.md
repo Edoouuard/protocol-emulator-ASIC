@@ -1,10 +1,12 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg)
 
-# PinV — a RISC-V protocol emulator ASIC
+# PinV: a RISC-V protocol emulator ASIC
 
 Entry for the [Jane Street × Tiny Tapeout Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/) (deadline 18 January 2027).
 
 PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V core (RV32EC) plus pin, deadline and fused shift instructions. Protocols are written as ordinary programs and built with the standard RISC-V GNU toolchain; every edge is anchored on an absolute cycle-counter deadline, so bit timing is exact.
+
+**A new protocol is a new program.** JTAG, SWD, CAN, an I2C target and PS/2 were added after the circuit was finished, without changing it, next to UART, SPI, I2C and WS2812.
 
 **Secure by proof.** A device cannot hang the chip (bounded waits), a locked program cannot be replaced or stopped from outside, and the moment a bit leaves the chip does not depend on its value (timing non-interference): each is proven formally. See the security table in [`docs/architecture.md`](docs/architecture.md).
 
@@ -12,7 +14,7 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 
 **The judge is a proof.** Whether a program does its job is decided by two solvers, for every possible input, from its raw bytes. No AI and no score takes part, and nothing the author claims is used: [`docs/proof.md`](docs/proof.md).
 
-**And nothing else.** A policy written by a person says which pins a program may touch. It is proven too, and no program is released without two signatures: [`docs/guardrails.md`](docs/guardrails.md).
+**And nothing else.** A policy, four rules short enough for a person to check, says which pins a program may touch. It is proven too, and the release tool asks for two signatures: [`docs/guardrails.md`](docs/guardrails.md).
 
 **Timing is proven, not just tested.** The hardware timing contract (zero-jitter `WAIT_UNTIL`, exact `PIN_OUT`, safe loading) is proven formally with SymbiYosys (`formal/`). On top of it, `tools/pinv_check.py` analyses every path of a program and proves, before it is loaded, that no deadline can be missed. The build refuses a program it cannot prove. Its cost model is calibrated on the RTL and matches the simulation to the cycle.
 
@@ -30,12 +32,13 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 | UART TX + RX echo demo, cycle-exact in simulation | ✅ |
 | SPI master demo (JEDEC ID read), modes 0-3, up to 1.67 MHz | ✅ |
 | I2C master demo, 100 and 400 kHz (register read, repeated START, clock stretching, NACK) | ✅ |
+| JTAG, SWD, CAN 2.0A transmit, I2C target, PS/2 receive: programs only, same circuit | ✅ |
 | Static timing proof of every program (`pinv_check`), validated on the RTL | ✅ |
 | Formal proof of the pin/timing unit, loader and top level (SymbiYosys) | ✅ |
 | Fused timer/shift instructions: UART 2.4× faster (proven 18 cycles per bit, was 44) | ✅ |
 | Security: bounded waits, program lock, timing non-interference — all proven | ✅ |
 | Waveform serializer (`PULSE`): WS2812 LED demo | ✅ |
-| Witness: signed receipts against reward hacking, proven and tested | ✅ (GDS with it: see CI) |
+| Witness: signed receipts against reward hacking, proven and tested | ✅ |
 | Functional proof of the SPI, I2C and UART programs, for every input | ✅ |
 | Idle pin state during reloads (`SET_IDLE`) | ✅ |
 | SPI bus firewall demo (reads pass, writes and erases blocked) | ✅ |

@@ -2,110 +2,89 @@
  "format": "pinv-proof-1",
  "elf": "build/i2c_read.elf",
  "status": "proven",
- "image_size": 472,
- "image_sha256": "1375fccfa0b36bd7656814c6bdec4fd0a2d47497a48a1570e551ac085ede4863",
+ "image_size": 378,
+ "image_sha256": "4bc9f4937196b77c22ff6acfe70848e79c3e09823090f47a9c70ccabd07c8dbe",
  "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
  "deadlines": {
-  "found": 14,
-  "analysed": 14,
+  "found": 11,
+  "analysed": 11,
   "not_covered": 0,
   "unreachable": 1,
   "list": [
    {
-    "at": "0x68",
-    "anchor": "0x62",
-    "worst": 10,
-    "deadline": 60,
-    "declared": 60
-   },
-   {
-    "at": "0x78",
-    "anchor": "0x68",
-    "worst": 23,
-    "deadline": 120,
-    "declared": 60
-   },
-   {
-    "at": "0x8c",
-    "anchor": "0x86",
-    "worst": 10,
-    "deadline": 60,
-    "declared": 60
-   },
-   {
-    "at": "0x9a",
-    "anchor": "0x8c",
-    "worst": 20,
-    "deadline": 60,
-    "declared": 60
-   },
-   {
-    "at": "0xac",
-    "anchor": "0xa6",
-    "worst": 10,
-    "deadline": 60,
-    "declared": 60
-   },
-   {
-    "at": "0xba",
-    "anchor": "0xac",
-    "worst": 20,
-    "deadline": 60,
-    "declared": 60
-   },
-   {
-    "at": "0xce",
-    "anchor": "0xc8",
+    "at": "0x76",
+    "anchor": "0x70",
     "worst": 11,
-    "deadline": 60,
-    "declared": 60
+    "deadline": 200,
+    "declared": 187
    },
    {
-    "at": "0xdc",
-    "anchor": "0xce",
-    "worst": 21,
-    "deadline": 60,
-    "declared": 60
+    "at": "0x80",
+    "anchor": "0x76",
+    "worst": 17,
+    "deadline": 187,
+    "declared": 187
    },
    {
-    "at": "0xf0",
-    "anchor": "0xe8",
-    "worst": 14,
-    "deadline": 120,
-    "declared": 60
+    "at": "0x90",
+    "anchor": "0x8a",
+    "worst": 10,
+    "deadline": 200,
+    "declared": 187
    },
    {
-    "at": "0x100",
-    "anchor": "0x130",
-    "worst": 54,
-    "deadline": 60,
-    "declared": 60
+    "at": "0x9e",
+    "anchor": "0x98",
+    "worst": 11,
+    "deadline": 200,
+    "declared": 187
    },
    {
-    "at": "0x114",
-    "anchor": "0x100",
-    "worst": 30,
-    "deadline": 60,
-    "declared": 60
+    "at": "0xa8",
+    "anchor": "0x9e",
+    "worst": 17,
+    "deadline": 187,
+    "declared": 187
    },
    {
-    "at": "0x130",
-    "anchor": "0x120",
-    "worst": 29,
-    "deadline": 120,
-    "declared": 60
+    "at": "0xbc",
+    "anchor": "0xb6",
+    "worst": 10,
+    "deadline": 200,
+    "declared": 187
    },
    {
-    "at": "0x1a0",
-    "anchor": "0x196",
-    "worst": 16,
+    "at": "0xca",
+    "anchor": "0xc4",
+    "worst": 11,
+    "deadline": 187,
+    "declared": 187
+   },
+   {
+    "at": "0xe6",
+    "anchor": "0xf8",
+    "worst": 52,
+    "deadline": 200,
+    "declared": 187
+   },
+   {
+    "at": "0xf8",
+    "anchor": "0xee",
+    "worst": 17,
+    "deadline": 187,
+    "declared": 187
+   },
+   {
+    "at": "0x142",
+    "anchor": "0x138",
+    "worst": 18,
     "deadline": 64,
     "declared": 64
    },
    {
-    "at": "0x1a8",
-    "anchor": "0x1a0",
-    "worst": 13,
+    "at": "0x14a",
+    "anchor": "0x142",
+    "worst": 14,
     "deadline": 64,
     "declared": 64
    }

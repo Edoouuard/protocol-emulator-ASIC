@@ -195,6 +195,7 @@ async def test_reload(dut):
 # SPI: simulated SPI flash answering the JEDEC ID command (0x9F)
 # ---------------------------------------------------------------------------
 
+SPI_HALF = 12  # must match the SPI_HALF the programs were built with
 SPI_JEDEC_ID = [0xEF, 0x40, 0x18]  # Winbond W25Q128
 
 
@@ -251,6 +252,7 @@ async def run_spi_mode(dut, mode):
     await reset(dut)
     set_ui_bit(dut, 0, 1)
     rec = EdgeRecorder(dut, 0)
+    sck = EdgeRecorder(dut, 1)
     flash = SpiFlash(dut, mode, [0x00] + SPI_JEDEC_ID)
     mon = DeadlineMonitor(dut)
     await load_program(dut, proven_image(f"spi_jedec_mode{mode}"))
@@ -260,6 +262,10 @@ async def run_spi_mode(dut, mode):
     assert flash.received == [0x9F, 0, 0, 0], f"bad MOSI bytes {flash.received}"
     assert list(text) == SPI_JEDEC_ID, f"bad ID printed {text.hex()}"
     assert set(widths) == {0}
+    # Every SCK edge inside a byte is exactly half a period after the last one.
+    cycles = [c for c, _ in sck.edges][-64:]    # 4 bytes, 16 edges each
+    halves = {b - a for n in range(0, 64, 16) for a, b in zip(cycles[n:n + 16], cycles[n + 1:n + 16])}
+    assert halves == {SPI_HALF}, f"SCK half periods {sorted(halves)}, expected {SPI_HALF}"
     assert flash.idle_errors == 0, "SCK not at idle level after deselect"
     assert not mon.misses, f"missed deadlines: {mon.misses}"
     dut._log.info(f"deadlines: worst observed segments {mon.segments}")
@@ -293,7 +299,76 @@ async def test_spi_mode3(dut):
 # I2C: simulated device with one register, open-drain bus, clock stretching
 # ---------------------------------------------------------------------------
 
-I2C_Q = 60  # must match the I2C_Q the program was built with
+CLK_NS = 25  # the chip clock is 40 MHz (the simulation clock runs faster)
+
+# Minimum times of the I2C specification for the master, in ns, and SCL limit.
+I2C_SPEC = {
+    "standard": dict(low=4700, high=4000, hd_sta=4000, su_sta=4700, su_sto=4000, su_dat=250, khz=100),
+    "fast":     dict(low=1300, high=600,  hd_sta=600,  su_sta=600,  su_sto=600,  su_dat=100, khz=400),
+}
+
+
+class I2cTiming:
+    """Records every edge of the bus and checks it against I2C_SPEC."""
+
+    def __init__(self, dut):
+        self.dut = dut
+        self.edges = []         # (cycle, line, level, level of the other line)
+        cocotb.start_soon(self._run())
+
+    async def _run(self):
+        prev, cycle = None, 0
+        while True:
+            await RisingEdge(self.dut.clk)
+            cycle += 1
+            try:
+                now = (int(self.dut.sda_bus.value), int(self.dut.scl_bus.value))
+            except ValueError:
+                continue
+            if prev is not None:
+                if now[0] != prev[0]:
+                    self.edges.append((cycle, "sda", now[0], now[1]))
+                if now[1] != prev[1]:
+                    self.edges.append((cycle, "scl", now[1], now[0]))
+            prev = now
+
+    def check(self, mode):
+        spec, worst = I2C_SPEC[mode], {}
+
+        def seen(name, cycles):
+            worst[name] = min(worst.get(name, 1 << 30), cycles * CLK_NS)
+
+        rise = fall = start = sda = None
+        for cycle, line, level, other in self.edges:
+            if line == "scl" and level == 1:
+                if fall is not None:
+                    seen("low", cycle - fall)
+                if sda is not None:
+                    seen("su_dat", cycle - sda)
+                if rise is not None:
+                    seen("period", cycle - rise)
+                rise = cycle
+            elif line == "scl":
+                if start is not None:
+                    seen("hd_sta", cycle - start)
+                elif rise is not None:
+                    seen("high", cycle - rise)
+                fall, start = cycle, None
+            else:
+                sda = cycle
+                if other == 1 and level == 0:       # START, repeated or not
+                    if rise is not None:
+                        seen("su_sta", cycle - rise)
+                    start = cycle
+                elif other == 1:                    # STOP
+                    seen("su_sto", cycle - rise)
+        for name, least in spec.items():
+            if name != "khz":
+                assert worst[name] >= least, f"{mode} mode: {name} = {worst[name]} ns, minimum {least}"
+        khz = 1e6 / worst["period"]
+        assert khz <= spec["khz"], f"SCL at {khz:.1f} kHz, above the {spec['khz']} kHz of {mode} mode"
+        assert khz >= 0.95 * spec["khz"], f"SCL only reaches {khz:.1f} kHz"
+        return worst, khz
 
 
 class I2cDevice:
@@ -391,16 +466,15 @@ class I2cDevice:
                     self._sda((out >> (7 - nbits)) & 1)
 
 
-@cocotb.test()
-async def test_i2c_register_read(dut):
-    """I2C: write register pointer, repeated START, read one byte, with clock stretching."""
+async def run_i2c_read(dut, image, mode, stretch):
     await reset(dut)
     set_ui_bit(dut, 0, 1)
     rec = EdgeRecorder(dut, 0)
-    dev = I2cDevice(dut, 0x68, {0x75: 0x71}, stretch=200)
+    dev = I2cDevice(dut, 0x68, {0x75: 0x71}, stretch=stretch)
     mon = DeadlineMonitor(dut)
-    await load_program(dut, proven_image("i2c_read"))
-    await ClockCycles(dut.clk, 250 * I2C_Q + 2000)  # 4 bytes of 9 clocks, 4 quarters each
+    await load_program(dut, proven_image(image))
+    bus = I2cTiming(dut)
+    await ClockCycles(dut.clk, 20000 if mode == "standard" else 7000)
     text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
     dut._log.info(f"I2C log {dev.log}, UART {text.hex()}")
     assert dev.log == [
@@ -409,12 +483,28 @@ async def test_i2c_register_read(dut):
         "STOP",
     ], f"unexpected bus transaction {dev.log}"
     assert list(text) == [0x71], f"bad value printed {text.hex()}"
-    highs = [b[0] - a[0] for a, b in zip(dev.scl_edges, dev.scl_edges[1:]) if a[1] == 1]
-    lows = [b[0] - a[0] for a, b in zip(dev.scl_edges, dev.scl_edges[1:]) if a[1] == 0]
-    dut._log.info(f"SCL high {min(highs)}-{max(highs)} cycles, low {min(lows)}-{max(lows)} cycles")
-    assert min(highs) >= 2 * I2C_Q, "SCL high time shorter than the requested half period"
+    worst, khz = bus.check(mode)
+    dut._log.info(f"{mode} mode: {khz:.1f} kHz, shortest times in ns {worst}")
     assert not mon.misses, f"missed deadlines: {mon.misses}"
     dut._log.info(f"deadlines: worst observed segments {mon.segments}")
+
+
+@cocotb.test()
+async def test_i2c_register_read(dut):
+    """I2C at 100 kHz: write register pointer, repeated START, read one byte."""
+    await run_i2c_read(dut, "i2c_read", "standard", stretch=0)
+
+
+@cocotb.test()
+async def test_i2c_fast(dut):
+    """I2C at 400 kHz (fast mode), every bus time within the specification."""
+    await run_i2c_read(dut, "i2c_read_fast", "fast", stretch=0)
+
+
+@cocotb.test()
+async def test_i2c_fast_stretch(dut):
+    """I2C at 400 kHz with a device that stretches the clock after each address."""
+    await run_i2c_read(dut, "i2c_read_fast", "fast", stretch=200)
 
 
 @cocotb.test()
@@ -424,7 +514,7 @@ async def test_i2c_nack(dut):
     set_ui_bit(dut, 0, 1)
     rec = EdgeRecorder(dut, 0)
     dev = I2cDevice(dut, 0x50, {})
-    await load_program(dut, proven_image("i2c_read"))
+    await load_program(dut, proven_image("i2c_read_fast"))
     await ClockCycles(dut.clk, 6000)
     text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
     assert dev.log == ["START", ("addr", 0xD0, "NACK"), "STOP"], f"unexpected {dev.log}"
@@ -439,9 +529,9 @@ async def test_i2c_stuck_bus(dut):
     set_ui_bit(dut, 0, 1)
     rec = EdgeRecorder(dut, 0)
     dev = I2cDevice(dut, 0x68, {0x75: 0x71})
-    await load_program(dut, proven_image("i2c_read"))
+    await load_program(dut, proven_image("i2c_read_fast"))
     # let the address byte go through, then hold SCL low for good
-    await ClockCycles(dut.clk, 60 * I2C_Q)
+    await ClockCycles(dut.clk, 1500)
     dut.scl_dev_low.value = 1
     await ClockCycles(dut.clk, 60000)
     text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)

@@ -283,6 +283,22 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 17. SPI six fois plus rapide et I2C à 400 kHz, sans toucher à la puce
+
+**Le point de départ.** Le règlement cite l'I2C à 100 et 400 kHz parmi les réglages visés. PinV s'arrêtait à environ 160 kHz, et le SPI à 260 kHz. Le dessin de la puce étant validé, tout s'est joué dans les programmes.
+
+**SPI : 1,67 MHz.** L'horloge devient une donnée. Un registre contient la suite de ses niveaux et `SHIFT_OUTM` les envoie, en alternance avec les bits de données. Il reste quatre instructions par bit, et le mode SPI n'est plus qu'une constante.
+
+**I2C : 396 kHz.** Une seule boucle envoie et reçoit neuf bits à la fois. Elle sert à écrire, à lire et à lire l'acquittement.
+
+**Une erreur trouvée dans la documentation.** Elle annonçait un I2C prouvé dès `I2C_Q = 54`. En refaisant la mesure, le vérificateur refusait 54. Le code avait changé après la mesure, pas le texte. Les limites annoncées sont maintenant testées par la CI : chaque démo doit être prouvée à sa limite et refusée un cran en dessous.
+
+**Ce que les nouveaux tests ont attrapé.** Ils comparent les temps du bus aux minimums de la norme I2C. Un premier réglage donnait 404 kHz, au-dessus du maximum. La cause : la durée d'un bit dépendait de l'alignement du code en mémoire. La routine est maintenant alignée.
+
+**À retenir.** Un chiffre dans un document se périme comme du code. S'il compte, il lui faut un test.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

@@ -58,7 +58,11 @@
     .section .text.start
     .globl _start
 _start:
+    /* An earlier program may have left any idle state (SET_IDLE): make sure that the
+     * open-drain outputs are 0, so that they can only pull low, then release them. */
     li   a1, SDA
+    PIN_OUT(zero, zero, a1)
+    PIN_DIR(zero, zero, a1)
     li   a2, SCL
     li   a3, SDA | SCL
     li   t0, I2C_LIMIT

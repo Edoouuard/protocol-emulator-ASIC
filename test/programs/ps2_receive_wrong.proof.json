@@ -2,9 +2,9 @@
  "format": "pinv-proof-1",
  "elf": "build/ps2_receive.elf",
  "status": "proven",
- "image_size": 222,
- "image_sha256": "80a7035b0d551993df4ebcea0fbcac2855596bcc7e64153c73ba54c462d01faa",
- "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "image_size": 234,
+ "image_sha256": "3ba2941e84a798d96a76377f01d8631f7a81ce4be197f430a30bbe1e5aa45a9e",
+ "checker_sha256": "bfdfe1488b394f0460f4b569cb32c312382d048b3b26f3165b5b390b1ef000bc",
  "deadlines": {
   "found": 4,
   "analysed": 4,
@@ -12,29 +12,29 @@
   "unreachable": 0,
   "list": [
    {
-    "at": "0x36",
-    "anchor": "0x20",
+    "at": "0x42",
+    "anchor": "0x2c",
     "worst": 39,
     "deadline": 1600,
     "declared": null
    },
    {
-    "at": "0x8a",
-    "anchor": "0x7e",
+    "at": "0x96",
+    "anchor": "0x8a",
     "worst": 17,
     "deadline": 4400,
     "declared": null
    },
    {
-    "at": "0xb0",
-    "anchor": "0xa6",
+    "at": "0xbc",
+    "anchor": "0xb2",
     "worst": 16,
     "deadline": 64,
     "declared": 64
    },
    {
-    "at": "0xb8",
-    "anchor": "0xb0",
+    "at": "0xc4",
+    "anchor": "0xbc",
     "worst": 13,
     "deadline": 64,
     "declared": 64

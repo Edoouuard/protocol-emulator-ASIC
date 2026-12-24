@@ -31,6 +31,11 @@
     .section .text.start
     .globl _start
 _start:
+    /* An earlier program may have left any idle state (SET_IDLE): make sure that the
+     * open-drain outputs are 0, so that they can only pull low, then release them. */
+    li   a0, CLK | (1 << DATA_PIN)
+    PIN_OUT(zero, zero, a0)
+    PIN_DIR(zero, zero, a0)
     call uart_init
     li   s0, CLK
     li   s1, DATA_PIN

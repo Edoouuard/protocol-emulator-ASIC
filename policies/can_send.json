@@ -1,1 +1,1 @@
-{"outputs": [0, 10], "open_drain": [], "bounded_waits": false, "may_lock": false}
+{"outputs": [0, 10], "open_drain": [], "limited_wait_pin": false, "may_lock": false}

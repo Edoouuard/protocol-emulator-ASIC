@@ -63,13 +63,13 @@ Together with the proofs, this closes a chain: `pinv_check` and `pinv_prove` pro
 Proven formally, for any program and any use of the pins (`formal/pinv_witness.sby`, `top.sby`, `pinv_io.sby`):
 
 - facts are never lowered or erased, except by a chip reset;
-- every missed deadline, timeout, pin read and pin movement is recorded, and an edge on time is never called a miss;
+- every missed deadline, timeout, pin read and output movement is recorded, and every input movement while a program runs; an edge on time is never called a miss;
 - the challenge never reaches the memory, and is refused once a program has been loaded;
 - a program byte is absorbed, or the overflow flag is raised;
 - the program cannot drive the witness pin;
 - a rise of LOAD is always answered, locked or not, unless a receipt is already on its way.
 
-Ten bugs injected on purpose are all caught. The Ascon round is proven equal to the standard for every state (`formal/ascon_round.sby`). Tested, not proven: the end-to-end sessions, and the Python model of the sponge.
+Ten bugs injected on purpose are all caught. An independent review then found two holes that these proofs had missed, both fixed in RTL. What happened in the last cycle before LOAD stops a program was not recorded, nor was the move of the outputs to the idle state. And the first byte of a load that came at once after another could enter the sponge before the receipt between them: after 255 loads, an author could change that receipt and lie about that byte. `pinv_receipt.py` refuses such a log as well. The Ascon round is proven equal to the standard for every state (`formal/ascon_round.sby`). Tested, not proven: the end-to-end sessions, and the Python model of the sponge.
 
 ## What it does not prove
 

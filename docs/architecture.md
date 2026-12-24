@@ -84,7 +84,7 @@ A deadline-anchored program is only correct if the code between an anchor and th
 
 The firmware build runs it on every program: if a deadline can be missed, no binary is produced. CI does the same.
 
-`tools/check_tests/` holds programs built to fool a checker: a computed jump into slow code, a return with an offset, a clobbered return register, a wrong link register, code that runs off the end, a budget that lies, a deadline loaded from memory, a timer started without an anchor, a store that overwrites the code, a program with no deadline. Each must be refused (or reported as making no claim). The first version of the checker accepted nine of the ten; the current one refuses all of them.
+`tools/check_tests/` holds programs built to fool a checker: a computed jump into slow code, a return with an offset, a clobbered return register, a wrong link register, code that runs off the end, a budget that lies, a deadline loaded from memory, a timer started without an anchor, a store that overwrites the code, a program with no deadline, a deadline that wraps around the 32-bit counter, a register that the chip does not have. Each must be refused (or reported as making no claim). The first version of the checker accepted nine of the first ten. The last two come from a later review, and were accepted until then. The current one refuses all of them. `tools/timing/fuzz_deadline.py` looks for more: random programs with proven timing must not miss a deadline on the RTL.
 
 What it found on the demos: the SPI demo asked for 48-cycle half periods, but one path through the bit loop takes 77 cycles. SPI is clocked by the master, so the tests still passed, at a slower SCK than requested. That driver has since been rewritten around `SHIFT_OUTM`: its slowest segment is one instruction, 6 cycles.
 
@@ -104,7 +104,7 @@ Scope and assumptions: the cost model holds for PinV's configuration (single-cyc
 | `pinv_io` (bounded group) | a `WAIT_PIN` with a limit never waits longer than it; without a limit it only ends on a match; the limit changes only by `SET_LIMIT`; `timed_out` is set exactly when a wait gives up, reported and cleared by `PIN_IN`; `LOCK` raises the lock request for exactly one cycle |
 | `pinv_io` × 2 (non-interference) | same instructions and timing operands, arbitrary different data: identical timing state and answer cycles forever |
 | `pinv_loader` | writes only in load mode after the 8th SCK edge; each load starts at address 0; addresses advance by exactly one per byte; the written byte is the one shifted in |
-| `pinv_witness` | facts are never lowered or erased; every miss, timeout, pin read and pin movement is recorded; the challenge is taken once, before any program; every loaded byte is absorbed or the overflow flag is raised; every rise of LOAD is answered |
+| `pinv_witness` | facts are never lowered or erased; every miss, timeout, pin read and output movement is recorded, and every input movement while a program runs; the challenge is taken once, before any program; every loaded byte is absorbed or the overflow flag is raised; every rise of LOAD is answered |
 | top level | the challenge never reaches the memory; the program cannot drive the witness pin; the core never runs before a program has been loaded; a lock can only come from a running program; the loader never writes memory while the core runs; the core is held in reset while LOAD is high and released when it falls; once locked, stays locked until reset, LOAD has no effect (no loader write, core never stopped) |
 
 The PicoRV32 side of the PCPI handshake is modelled by assumptions (operands stable while waiting, request kept while told to wait, dropped after the answer). For the top level, PicoRV32 and the pin/timing unit are replaced by stand-ins with completely free outputs (`formal/picorv32_free.v`, `formal/pinv_io_free.v`), which over-approximate any behaviour of both; the unit is proven on its own.
@@ -132,7 +132,7 @@ Solver note: the proofs run with Yices (`pip install yices-solver`). Z3 4.8.12, 
 
 ## Demo programs
 
-All five are in `firmware/` and are tested end to end in `test/test.py` against simulated devices.
+All are in `firmware/` and are tested end to end against simulated devices (`test/test.py`, `test/test_protocols.py`). The first five were written with the circuit.
 
 | Program | Pins | What it does | Measured in simulation |
 |---|---|---|---|
@@ -141,6 +141,22 @@ All five are in `firmware/` and are tested end to end in `test/test.py` against 
 | `ws2812.S` | DIN `uo[1]` | drives 4 WS2812 RGB LEDs, rotates the colours every frame | one `PULSEM` per bit; every pulse 16 or 32 cycles and every period 50 cycles, exact to the cycle; timing proven for a period ≥ 39 cycles |
 | `spi_firewall.S` | host SCK/MOSI/CS_n `ui[2..4]`, MISO `uo[4]`; flash SCK/MOSI/CS_n `uo[1..3]`, MISO `ui[1]`; log TX `uo[0]` | SPI bus firewall between a host and its flash: reads pass, writes and erases are dropped and logged | host SCK half period ≥ 600 cycles (33 kHz at 40 MHz): the opcode is checked, then replayed to the flash |
 | `i2c_read.S` | SDA `uio[0]`, SCL `uio[1]` (open drain) | reads one register with repeated START, prints it; prints `!` on NACK | clock stretching handled; standard mode 99.8 kHz (default) and fast mode 396 kHz (`I2C_FAST=1`), bus times checked against the I2C specification; timing proven for `I2C_LOW` ≥ 52 with `I2C_HIGH` = 31 |
+
+### Protocols added without touching the circuit
+
+These five programs were written after the circuit was finished: `src/` and `formal/` did not change. The device models in `test/test_protocols.py` follow each protocol's specification, not the program, and each protocol has a wrong build (`*_wrong.bin`) that its test must refuse. Every program has a policy in `policies/`, proven by `pinv_guard`.
+
+| Program | Size | Pins | What it does | Limits |
+|---|---|---|---|---|
+| `jtag_idcode.S` | 222 bytes | TCK/TMS/TDI `uo[1..3]`, TDO `ui[1]` | JTAG controller: resets the TAPs from any state, prints the IDCODE of every device of a chain, `-` for a device without one, `!` for an empty chain | timing proven for `CLK_HALF` ≥ 24 (833 kHz at 40 MHz), default 40 (500 kHz) |
+| `swd_dpidr.S` | 294 bytes | SWCLK `uo[1]`, SWDIO `uio[0]` | SWD controller: line reset, JTAG-to-SWD switch, reads DPIDR; reports a missing port, WAIT, FAULT and parity errors | same clock routine and limit as JTAG; no wake-up from the dormant state |
+| `can_send.S` | 484-490 bytes | TXD `uio[2]`, RXD `ui[1]`, external transceiver | CAN 2.0A transmitter fed by the UART: any 11-bit identifier, 0-8 bytes or RTR; CRC-15, bit stuffing, arbitration, ACK check, error flags, up to 3 attempts | timing proven for `CAN_BIT` ≥ 80 (500 kbit/s at 40 MHz); 1 Mbit/s is out of reach. No reception, no error counters, no resynchronisation inside a frame |
+| `i2c_target.S` | 300 bytes | SDA `uio[0]`, SCL `uio[1]`, outputs `uo[0..6]`, inputs `ui[0..6]` | I2C **target** at address 0x27, an I/O expander: a write sets the outputs, a read returns the inputs; repeated START, STOP anywhere, stopped clock | 100 kHz without clock stretching: SDA moves exactly `I2C_HOLD` cycles after the chip sees SCL fall, proven for ≥ 77 (default 80); 2.8 µs after the real edge in simulation, 3.45 µs allowed. Too slow for 400 kHz |
+| `ps2_receive.S` | 222 bytes | DATA `uio[0]`, CLK `uio[1]` | PS/2 host: receives bytes, checks start, parity and stop bits, prints them; holds the device while it prints | the device gives the clock; tested at the highest rate of the specification, 16.7 kHz. Receives only |
+
+The sizes are those of the test images, which use a short UART bit. For CAN, `CAN_BIT` = 160 (250 kbit/s) and 320 (125 kbit/s) are also proven; the test suite simulates the frames at 500 kbit/s. CAN TXD is a `uio` pin on purpose: `uio` pins are released during a chip reset, so with a pull-up on TXD an unprogrammed chip leaves the bus recessive. The `uo` pins would hold it dominant.
+
+What low-speed USB would need: [usb_low_speed.md](usb_low_speed.md).
 
 I2C uses `PIN_DIR` for open drain: the output value stays 0 and the pin is either driven low (output enabled) or released (input), with external pull-ups. After releasing SCL the program waits with `WAIT_PIN` until the line is actually high, which handles clock stretching, and re-anchors its deadlines on that moment.
 
@@ -157,7 +173,7 @@ When LOAD is low, `ui_in[5]` and `ui_in[6]` are ordinary inputs again. After a r
 ## Known limitations (v0.1)
 
 - 512 bytes of memory: enough for UART/SPI/I2C routines, tight for C code with a stack.
-- Single-threaded: one protocol loop at a time; the UART echo cannot receive while transmitting.
+- Single-threaded: one protocol loop at a time (a program drives one protocol, plus the UART between two frames); the UART echo cannot receive while transmitting.
 - Outputs reset to 0 after a chip reset, so an active-low chip select is asserted until the program runs. `SET_IDLE` fixes it for every reload after the first.
 - The SPI firewall mirrors the bus in software: the host clock is limited to about 33 kHz at 40 MHz.
 - One pulse in flight at a time: `PULSE` drives one pin per bit.

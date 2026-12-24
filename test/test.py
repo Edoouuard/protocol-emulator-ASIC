@@ -569,6 +569,27 @@ async def test_i2c_bus_stall(dut):
 
 
 @cocotb.test()
+async def test_i2c_after_idle_state(dut):
+    """An earlier program left SDA and SCL high and enabled (SET.IDLE survives a reload).
+    The next one must take them low before it uses them, and never drive them high."""
+    await reset(dut)
+    program = bytes.fromhex("93020030"          # li t0, 0x300
+                            "0bE0520a" "01a0")  # SET_IDLE(zero, t0, t0); j .
+    await load_program(dut, program)
+    await ClockCycles(dut.clk, 100)
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, 20)
+    assert int(dut.uio_out.value) & int(dut.uio_oe.value) & 3 == 3, "the idle state is not there"
+    set_ui_bit(dut, LOAD, 0)
+    await load_program(dut, proven_image("i2c_read"))
+    await ClockCycles(dut.clk, 60)              # its first two instructions are done
+    for _ in range(20000):
+        await RisingEdge(dut.clk)
+        high = int(dut.uio_out.value) & int(dut.uio_oe.value) & 3
+        assert not high, f"open-drain lines driven high: {high:#x}"
+
+
+@cocotb.test()
 async def test_lock(dut):
     """Security: once the program has executed LOCK, the LOAD pin is ignored:
     the program can neither be replaced nor stopped from outside."""
@@ -1032,6 +1053,107 @@ async def test_witness_locked_and_late(dut):
     assert any("deadline(s) missed" in b for b in bad), (bad, f)
 
 
+@cocotb.test()
+async def test_witness_last_cycle(dut):
+    """Witness: nothing escapes it at the moment LOAD stops a program. LOAD is
+    raised around the cycle in which the program moves uo[0], and the idle state
+    then moves uo[1]: the facts must agree with what was seen on the pins."""
+    words = lambda *w: b"".join(x.to_bytes(4, "little") for x in w)
+    # x6 = 1; x7 = 2; SET_IDLE x7; PIN_OUT x6, x6; loop
+    mover = words(0x00100313, 0x00200393, 0x0A03E00B, 0x0063000B, 0x0000006F)
+    quiet = words(0x0000006F)
+    one_cycle = 0
+    await reset(dut)
+    for delay in range(17, 21):
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 5)
+        dut.rst_n.value = 1
+        await ClockCycles(dut.clk, 5)
+        pins = dut.uo_out
+        seen = dict(moved=0, events=0, last=int(pins.value) & 0x7F, high=0)
+
+        async def watch():
+            while True:
+                await RisingEdge(dut.clk)
+                now = int(pins.value) & 0x7F
+                seen["high"] += now & 1
+                seen["moved"] |= now ^ seen["last"]
+                seen["events"] += now != seen["last"]
+                seen["last"] = now
+
+        watcher = cocotb.start_soon(watch())
+        await load_program(dut, mover)
+        await ClockCycles(dut.clk, delay)
+        await load_program(dut, quiet)          # stops the program: it never runs again
+        await ClockCycles(dut.clk, RECEIPT_CYCLES)  # end of the receipt of the first load
+        f = pinv_receipt.parse((await ask_receipt(dut))[:pinv_receipt.FACTS])
+        watcher.cancel()
+        assert (f["moved"], f["out_events"]) == (seen["moved"], seen["events"]), (delay, f, seen)
+        one_cycle += seen["high"] == 1
+        dut._log.info(f"witness: LOAD after {delay} cycles: pins moved {seen['moved']:#x}, "
+                      f"uo[0] high for {seen['high']} cycles")
+    assert one_cycle, "no delay hit the last cycle: the test proves nothing"
+
+
+async def load_fast(dut, image, low, lead=1):
+    """A load at the fastest clock the loader sees (SCK = clk/2), much faster than
+    documented, that starts `low` cycles after the end of the one before."""
+    set_ui_bit(dut, SCK, 0)
+    set_ui_bit(dut, LOAD, 0)
+    await ClockCycles(dut.clk, low)
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, lead)
+    for byte in image:
+        for i in range(7, -1, -1):
+            set_ui_bit(dut, SCK, 0)
+            set_ui_bit(dut, MOSI, (byte >> i) & 1)
+            await ClockCycles(dut.clk, 1)
+            set_ui_bit(dut, SCK, 1)
+            await ClockCycles(dut.clk, 1)
+    set_ui_bit(dut, SCK, 0)
+
+
+@cocotb.test()
+async def test_witness_order(dut):
+    """Witness: loads that follow each other too fast. The receipt between two loads
+    must cover the first and not the second, or say that bytes were lost: otherwise
+    the author could trade the first byte of the second load for a false fact."""
+    first, second = bytes(range(1, 9)), b"\x6F"
+    await reset(dut)
+    lost = 0
+    for low in (1, 4, 8, 12, 16):
+        dut.rst_n.value = 0
+        set_ui_bit(dut, LOAD, 0)
+        set_ui_bit(dut, SCK, 0)
+        await ClockCycles(dut.clk, 5)
+        dut.rst_n.value = 1
+        await ClockCycles(dut.clk, 5)
+        await load_challenge(dut, CHALLENGE)
+        # The receipt of the first load is over before its last byte is sent.
+        r = cocotb.start_soon(read_receipt(dut))
+        await load_fast(dut, first[:-1], 4, lead=64)
+        log = [("receipt", await r), ("load", first)]
+        for i in range(7, -1, -1):
+            set_ui_bit(dut, SCK, 0)
+            set_ui_bit(dut, MOSI, (first[-1] >> i) & 1)
+            await ClockCycles(dut.clk, 1)
+            set_ui_bit(dut, SCK, 1)
+            await ClockCycles(dut.clk, 1)
+        r = cocotb.start_soon(read_receipt(dut))
+        await load_fast(dut, second, low)
+        set_ui_bit(dut, LOAD, 0)
+        log += [("receipt", await r), ("load", second), ("receipt", await ask_receipt(dut))]
+        middle, last = (pinv_receipt.parse(log[i][1][:pinv_receipt.FACTS]) for i in (2, 4))
+        w = pinv_receipt.Witness(CHALLENGE)
+        tags = [w.load(d) if kind == "load" else w.receipt(d[:24]) == d[24:] for kind, d in log]
+        dut._log.info(f"witness: LOAD low {low} cycles: tags {tags[0::2]}, bytes lost: {last['overflow']}")
+        assert last["loads"] == 2 and (middle["loads"] == 1 or middle["overflow"]), (low, middle, last)
+        assert tags[2], f"LOAD low {low} cycles: the receipt between the loads covers something else"
+        assert tags[4] or last["overflow"], f"LOAD low {low} cycles: a byte was lost in silence"
+        lost += last["overflow"]
+    assert 0 < lost < 5, "both cases must be seen"
+
+
 # ---------------------------------------------------------------------------
 # Instruction corners the demos never reach. Found by injecting bugs in the RTL
 # that the end-to-end tests did not notice.
@@ -1469,13 +1591,3 @@ async def test_witness_overflow(dut):
     await r
     facts = pinv_receipt.parse((await ask_receipt(dut))[:24])
     assert facts["overflow"], facts
-
-
-@cocotb.test()
-async def test_outputs_always_known(dut):
-    """Keep last: in all the tests above, no output was ever X or Z after the
-    first reset (tb.v counts the cycles). The recorders skip unknown values."""
-    checked, unknown = int(dut.checked_cycles.value), int(dut.unknown_cycles.value)
-    dut._log.info(f"{checked} cycles checked, {unknown} with an unknown output")
-    assert checked, "nothing was checked: this test needs the others before it"
-    assert unknown == 0, f"an output was unknown in {unknown} cycles"

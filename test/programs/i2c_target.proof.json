@@ -1,0 +1,45 @@
+{
+ "format": "pinv-proof-1",
+ "elf": "build/i2c_target.elf",
+ "status": "proven",
+ "image_size": 308,
+ "image_sha256": "ea4e525a669666bcbaedc66518fa3ecba37718262ef5ab6af3fc98a4fa44ac54",
+ "checker_sha256": "bfdfe1488b394f0460f4b569cb32c312382d048b3b26f3165b5b390b1ef000bc",
+ "deadlines": {
+  "found": 4,
+  "analysed": 4,
+  "not_covered": 0,
+  "unreachable": 0,
+  "list": [
+   {
+    "at": "0xac",
+    "anchor": "0x6a",
+    "worst": 77,
+    "deadline": 80,
+    "declared": null
+   },
+   {
+    "at": "0xce",
+    "anchor": "0xc4",
+    "worst": 15,
+    "deadline": 80,
+    "declared": null
+   },
+   {
+    "at": "0xe8",
+    "anchor": "0x126",
+    "worst": 38,
+    "deadline": 80,
+    "declared": null
+   },
+   {
+    "at": "0x10e",
+    "anchor": "0x102",
+    "worst": 18,
+    "deadline": 80,
+    "declared": null
+   }
+  ]
+ },
+ "errors": []
+}

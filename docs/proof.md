@@ -21,7 +21,7 @@ A test asks "is it right for this ID?". The proof asks "is there any ID for whic
 ## How it works
 
 1. **Timing.** `pinv_check` proves from the bytes that no deadline is missed. Certificates supplied by the author are not used.
-2. **Function.** The program runs with unknowns in place of the answers of the outside world. Every path is followed.
+2. **Function.** The program runs with unknowns in place of the answers of the outside world. Every path is followed. What an earlier program left in the registers and on the pins is unknown too.
 3. **Verdict.** For each path, the question "can this path be taken with a wrong output?" goes to two independent solvers, Z3 and Yices. Both must answer that it is impossible.
 
 What the tool does not understand, it refuses.
@@ -32,7 +32,7 @@ What the tool does not understand, it refuses.
 |---|---|---|
 | [`specs/spi_jedec.py`](../specs/spi_jedec.py) | For every flash ID, the program sends the right command in one selection and prints exactly the ID received | SPI modes 0 to 3 |
 | [`specs/i2c_read.py`](../specs/i2c_read.py) | For every register value, device present or not, and a clock wait giving up at any moment: prints the value, `!` or `#`, as it should | standard and fast mode, 96 paths each |
-| [`specs/uart_echo.py`](../specs/uart_echo.py) | Prints the greeting, then echoes every byte for ever. By induction: one more byte is echoed after any number of others | normal and locked |
+| [`specs/uart_echo.py`](../specs/uart_echo.py) | Prints the greeting, then echoes every byte for ever, if the terminal waits for the echo before it sends the next one: the program cannot listen while it sends. By induction: one more byte is echoed after any number of others | normal and locked |
 
 Not covered: `ws2812.S` and `spi_firewall.S`. They have a timing proof and tests, no functional proof yet.
 
@@ -57,10 +57,10 @@ A proof moves trust, it does not remove it. Here is what is left, and what was d
 | Trusted | Why it is reasonable, and what is missing |
 |---|---|
 | **The specification** | It must say what you want. This is the one file a person has to read: 60 to 95 lines each. If it is wrong, the proof proves the wrong thing |
-| The judge itself, `pinv_prove.py` | Written with an AI, like the rest. So it is tested against things that do not lie: 1,000 random programs (108,281 instructions) give the same result in its model and on the RTL of the chip, and 11 cheating or broken programs are all refused. CI repeats this with new programs. It is evidence, not a proof of the judge |
+| The judge itself, `pinv_prove.py` | Written with an AI, like the rest. So it is tested against things that do not lie: 1,000 random programs (108,281 instructions) give the same result in its model and on the RTL of the chip, and 19 cheating or broken programs are all refused. CI repeats this with new programs. It is evidence, not a proof of the judge |
 | The cost model of `pinv_check` | Measured on the RTL, not proven. Random programs never took longer than predicted |
 | The two solvers | Independent of each other and widely used. They must agree. Their answers are not exported as separately checkable certificates |
-| The device model | The device answers before the chip samples, and behaves as the specification says |
+| The device model | The device answers before the chip samples, and behaves as the specification says. Minimum bus times (set-up, hold, clock rate) are not checked: a program too fast for a real device can be proven. The I2C bus is taken as free when the program has released both lines |
 | PicoRV32, the synthesis tools, the foundry | The core is reused, not re-proven. Gate-level tests run on the final netlist |
 
 The hardware side has its own proofs (`make -C formal`): the timing contract of the pin unit, the witness, and its Ascon round, which is proven equal to the tables of NIST SP 800-232 for every state.

@@ -10,6 +10,8 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 
 **The chip testifies.** When an AI agent writes the programs, "it worked" is only a claim. A hardware witness records what was loaded and what really happened, out of reach of the program, and signs it. Faked results, hidden retries and edited logs are caught: [`docs/witness.md`](docs/witness.md).
 
+**The judge is a proof.** Whether a program does its job is decided by two solvers, for every possible input, from its raw bytes. No AI and no score takes part, and nothing the author claims is used: [`docs/proof.md`](docs/proof.md).
+
 **Timing is proven, not just tested.** The hardware timing contract (zero-jitter `WAIT_UNTIL`, exact `PIN_OUT`, safe loading) is proven formally with SymbiYosys (`formal/`). On top of it, `tools/pinv_check.py` analyses every path of a program and proves, before it is loaded, that no deadline can be missed. The build refuses a program it cannot prove. Its cost model is calibrated on the RTL and matches the simulation to the cycle.
 
 - Target: IHP 130 nm CMOS5L via Tiny Tapeout, 8x4 tiles.
@@ -32,6 +34,7 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 | Security: bounded waits, program lock, timing non-interference — all proven | ✅ |
 | Waveform serializer (`PULSE`): WS2812 LED demo | ✅ |
 | Witness: signed receipts against reward hacking, proven and tested | ✅ (GDS with it: see CI) |
+| Functional proof of the SPI, I2C and UART programs, for every input | ✅ |
 | Idle pin state during reloads (`SET_IDLE`) | ✅ |
 | SPI bus firewall demo (reads pass, writes and erases blocked) | ✅ |
 | GDS + precheck passing (40 MHz) | ✅ |
@@ -43,7 +46,8 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 ```
 src/            RTL: top level, pin/timing unit, loader, PicoRV32 (vendored)
 firmware/       pinv.h (instruction macros), demo programs, linker script
-tools/          pinv_check.py (timing proof); pinv_receipt.py (checks the receipts of the witness); timing/ (cost-model calibration on the RTL)
+tools/          pinv_check.py (timing proof); pinv_prove.py (functional proof); pinv_receipt.py (checks the receipts of the witness); timing/ (cost-model calibration on the RTL)
+specs/          what each program must do, in a form the prover can use
 formal/         SymbiYosys proofs of the hardware (make -C formal)
 docs/journal.md step-by-step build log, in French
 test/           cocotb tests; test/programs holds prebuilt binaries

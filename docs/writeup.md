@@ -16,7 +16,8 @@ And because programs like these are increasingly written by AI agents, the chip 
 | Memory | 512 bytes of program and data |
 | Protocols demonstrated | UART, SPI modes 0-3, I2C, WS2812 LEDs, an SPI bus firewall |
 | Programs | 119 to 380 bytes each, in assembly |
-| Tests | 18 end-to-end tests, RTL and gate level |
+| Functional proofs | SPI, I2C and UART programs: correct for every input, two solvers, 11 cheats refused |
+| Tests | 20 end-to-end tests, RTL and gate level |
 | Formal proofs | pin/timing unit, non-interference, loader, witness, top level |
 | Mutation check | 25 injected bugs, 25 caught with a counterexample |
 | Timing checker | 10 programs built to fool it, 10 refused |
@@ -137,7 +138,7 @@ This caught a bug in a proof. One of my properties was always true: in Verilog, 
 
 ### 4. End-to-end tests, at RTL and gate level
 
-Eighteen cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
+Twenty cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
 
 ### What each layer caught
 
@@ -148,6 +149,7 @@ Eighteen cocotb tests load real binaries through the SPI loader and check the pi
 | A one-cycle reset, exactly during `LOCK`, locking a chip with no program | formal proof (top level) | every test |
 | A property that could never fail | mutation check | the proof itself |
 | A checker that accepted 9 of 10 programs built to fool it | external review, then trap programs | the demos (all correct, so they never hit the holes) |
+| An I2C program that forgot a stalled bus and printed a value | functional proof (`pinv_prove`) | every test, and the timing proof |
 | Synthesis using two I/O pads as buffers, unplaceable in a tile | comparing cell lists between a passing and a failing GDS run | — |
 
 Each layer caught something the others missed. That is the main lesson of the project.
@@ -160,7 +162,15 @@ The witness is a block the program cannot read, write or stop. The evaluator loa
 
 `tools/pinv_receipt.py` replays the session. In the tests, an agent tries to claim another program, hide a failed attempt, drop a receipt, flip bits, reset the chip to erase the past and use its own secret. Each attempt gives a wrong tag. A program that prints a result without ever clocking the flash has an authentic receipt that says exactly that.
 
-With the timing proof, this makes a chain. `pinv_check` proves the exact bytes before they are loaded. The witness proves those bytes are the ones that ran.
+### The judge is a proof, not an opinion
+
+Facts are not a verdict. A program can talk to the flash, ignore the answer and print the ID used in every test. It passes the tests, and its receipt is clean.
+
+So the verdict is a proof. `tools/pinv_prove.py` takes the raw bytes, runs them with unknowns in place of the device's answers, follows every path, and asks two independent solvers for an input that makes the program wrong. That cheat is refused in a second, with the ID that exposes it. So is a program that is right for every flash but one, and one that echoes 200 bytes correctly before it lies. No AI takes part in the decision, and nothing the author says is used.
+
+It also found a real bug in my own I2C program: after a stalled bus, it could print a value as if nothing had happened. Every test had passed.
+
+The chain is now complete: these bytes are proven right for every input, and the witness says these bytes are the ones that were loaded. [proof.md](proof.md) lists what still has to be trusted, starting with the specification, which a person must read.
 
 It has limits, and [witness.md](witness.md) lists them. It reports facts, not intent; it knows its own pins, not what is wired to them; and the sponge mode is mine, on top of a standard permutation.
 
@@ -215,6 +225,7 @@ AI output is cheap to produce and easy to get wrong, so I did not take any of it
 ```
 make -C firmware            # build every demo; fails if a deadline can be missed
 make -C test                # end-to-end tests (cocotb, Icarus)
+python3 tools/pinv_prove.py test/programs/i2c_read.bin --spec i2c_read   # functional proof
 make -C formal              # every formal proof (SymbiYosys, Yices)
 ```
 

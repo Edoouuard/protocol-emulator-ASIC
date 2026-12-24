@@ -26,3 +26,4 @@ formal/pinv_io_ni/
 formal/pinv_witness/
 formal/pinv_witness_prove/
 formal/pinv_witness_cover/
+formal/ascon_round/

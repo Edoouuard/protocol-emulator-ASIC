@@ -2,8 +2,8 @@
  "format": "pinv-proof-1",
  "elf": "build/i2c_read.elf",
  "status": "proven",
- "image_size": 380,
- "image_sha256": "08ab37ec69bcd8eeb836644ef23d101fd5cd64f99abf94f535bbacafcf64b274",
+ "image_size": 386,
+ "image_sha256": "3635c1db1ea4ea0a2a57ec4bf1ba0c2b6a77106cf76b3d29972c1856ff11ec02",
  "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
  "deadlines": {
   "found": 11,
@@ -12,79 +12,79 @@
   "unreachable": 1,
   "list": [
    {
-    "at": "0x74",
-    "anchor": "0x6e",
-    "worst": 10,
-    "deadline": 56,
-    "declared": 31
-   },
-   {
-    "at": "0x7e",
+    "at": "0x7a",
     "anchor": "0x74",
-    "worst": 17,
-    "deadline": 31,
-    "declared": 31
-   },
-   {
-    "at": "0x8e",
-    "anchor": "0x88",
     "worst": 11,
     "deadline": 56,
     "declared": 31
    },
    {
-    "at": "0x9c",
-    "anchor": "0x96",
+    "at": "0x84",
+    "anchor": "0x7a",
+    "worst": 17,
+    "deadline": 31,
+    "declared": 31
+   },
+   {
+    "at": "0x94",
+    "anchor": "0x8e",
     "worst": 10,
     "deadline": 56,
     "declared": 31
    },
    {
-    "at": "0xa6",
+    "at": "0xa2",
     "anchor": "0x9c",
-    "worst": 17,
-    "deadline": 31,
-    "declared": 31
-   },
-   {
-    "at": "0xba",
-    "anchor": "0xb4",
     "worst": 11,
     "deadline": 56,
     "declared": 31
    },
    {
-    "at": "0xc8",
-    "anchor": "0xc2",
-    "worst": 10,
+    "at": "0xac",
+    "anchor": "0xa2",
+    "worst": 17,
     "deadline": 31,
     "declared": 31
    },
    {
-    "at": "0xe6",
-    "anchor": "0xf8",
+    "at": "0xc0",
+    "anchor": "0xba",
+    "worst": 10,
+    "deadline": 56,
+    "declared": 31
+   },
+   {
+    "at": "0xce",
+    "anchor": "0xc8",
+    "worst": 11,
+    "deadline": 31,
+    "declared": 31
+   },
+   {
+    "at": "0xea",
+    "anchor": "0x100",
     "worst": 52,
     "deadline": 56,
     "declared": 31
    },
    {
-    "at": "0xf8",
-    "anchor": "0xee",
-    "worst": 17,
+    "at": "0x100",
+    "anchor": "0xf2",
+    "worst": 22,
     "deadline": 31,
     "declared": 31
    },
    {
-    "at": "0x144",
-    "anchor": "0x13a",
-    "worst": 16,
+    "at": "0x14a",
+    "anchor": "0x140",
+    "worst": 18,
     "deadline": 64,
     "declared": 64
    },
    {
-    "at": "0x14c",
-    "anchor": "0x144",
-    "worst": 13,
+    "at": "0x152",
+    "anchor": "0x14a",
+    "worst": 14,
     "deadline": 64,
     "declared": 64
    }

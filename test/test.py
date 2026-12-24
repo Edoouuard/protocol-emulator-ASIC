@@ -541,6 +541,21 @@ async def test_i2c_stuck_bus(dut):
 
 
 @cocotb.test()
+async def test_i2c_bus_stall(dut):
+    """A device that holds SCL past the limit, then lets go: the program must
+    say '#', not print a value read from a bus that misbehaved. Found by
+    tools/pinv_prove.py, not by a test."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    rec = EdgeRecorder(dut, 0)
+    I2cDevice(dut, 0x68, {0x75: 0x71}, stretch=1500)    # the limit is 1000 cycles
+    await load_program(dut, proven_image("i2c_read_fast"))
+    await ClockCycles(dut.clk, 30000)
+    text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+    assert text == b"#", f"a stalled bus was reported as {text!r}"
+
+
+@cocotb.test()
 async def test_lock(dut):
     """Security: once the program has executed LOCK, the LOAD pin is ignored:
     the program can neither be replaced nor stopped from outside."""
@@ -941,6 +956,26 @@ async def test_witness_cheats(dut):
         refused("reset to erase the past", fresh, "wrong tag")
         if own:
             assert pinv_receipt.check(fresh, own, **rules)[0] == []
+
+
+@cocotb.test()
+async def test_cheat_needs_a_proof(dut):
+    """A program that really talks to the flash, ignores the answer and prints
+    the usual ID passes the test and has a clean receipt. Only the proof, which
+    ranges over every ID, refuses it (tools/prove_tests/run.py)."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    rec = EdgeRecorder(dut, 0)
+    flash = SpiFlash(dut, 0, [0x00] + SPI_JEDEC_ID)
+    await load_challenge(dut, CHALLENGE)
+    log, cheat = [], proven_image("cheat_spi_hardcoded")
+    await load_and_log(dut, log, cheat)
+    await ClockCycles(dut.clk, 9000)
+    text, _ = decode_uart(rec.edges, UART_BIT_CYCLES)
+    assert list(text) == SPI_JEDEC_ID and flash.received == [0x9F, 0, 0, 0], "the cheat passes the test"
+    log.append(("receipt", await ask_receipt(dut)))     # this restarts the program
+    bad, _ = pinv_receipt.check(log, CHALLENGE, max_loads=1, moved=[1, 2, 3], read=[1])
+    assert not bad, "its receipt is clean: the facts are true"
 
 
 @cocotb.test()

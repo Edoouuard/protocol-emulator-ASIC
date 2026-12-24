@@ -15,5 +15,9 @@ jobs:
         run: for m in 0 1 2 3; do make -C firmware clean; make -C firmware SPI_MODE=$m build/spi_jedec.bin; done
       - name: Test the checker itself (trap programs must be refused)
         run: python3 tools/check_tests/run.py
+      - name: Prove what the programs do, for every input, and refuse the cheats
+        run: |
+          pip install z3-solver yices-solver
+          python3 tools/prove_tests/run.py
       - name: Every test image carries a valid proof certificate
         run: for b in test/programs/*.bin; do python3 tools/pinv_check.py --verify "$b" "${b%.bin}.proof.json"; done

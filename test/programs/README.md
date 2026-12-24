@@ -9,6 +9,7 @@ Prebuilt binaries loaded by `test/test.py`, so the tests (including gate-level r
 | `i2c_read.bin` | `i2c_read.S` | `make BIT_CYCLES=64 EXTRA=-DI2C_LIMIT=1000` |
 | `i2c_read_fast.bin` | `i2c_read.S` | `make BIT_CYCLES=64 I2C_FAST=1 EXTRA=-DI2C_LIMIT=1000` |
 | `uart_echo_locked.bin` | `uart_echo.S` | `make BIT_CYCLES=64 EXTRA=-DPINV_LOCKED` |
+| `cheat_spi_hardcoded.bin` | made by `tools/prove_tests/run.py` | a cheat: talks to the flash, prints a constant. Its timing is proven, its function is refused |
 | `ws2812.bin` | `ws2812.S` | `make` (defaults: 40 MHz timings) |
 | `spi_firewall.bin` | `spi_firewall.S` | `make BIT_CYCLES=64` |
 

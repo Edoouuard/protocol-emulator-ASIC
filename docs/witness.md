@@ -51,11 +51,12 @@ The witness keeps one running Ascon-p[12] sponge (the permutation of NIST SP 800
 | Replay an old session | tag: the challenge is new each time |
 | Print the expected answer without talking to the device | facts: the bus pins never moved, the input was never read |
 | Get the right output with broken timing | facts: deadlines missed |
-| Load a program without a timing proof | `--proven`: no certificate for these bytes |
+| Load a program that can miss a deadline | `--proven`: the timing proof is done again from the bytes |
+| Print a constant after a real exchange | `--meets`: counterexample |
 
-`test/test.py` plays each of these except the last against the chip.
+`test/test.py` plays each of these against the chip, except the last two, which are settled by proofs (`tools/prove_tests/run.py`).
 
-Together with the timing proof, this closes a chain: `pinv_check` proves the exact bytes of a program before it is loaded, and the witness proves that those bytes are the ones that ran.
+Together with the proofs, this closes a chain: `pinv_check` and `pinv_prove` prove the exact bytes of a program, and the witness says that those bytes are the ones that were loaded.
 
 ## What is proven, what is tested
 
@@ -68,11 +69,11 @@ Proven formally, for any program and any use of the pins (`formal/pinv_witness.s
 - the program cannot drive the witness pin;
 - a rise of LOAD is always answered, locked or not, unless a receipt is already on its way.
 
-Ten bugs injected on purpose are all caught. Tested, not proven: the Ascon permutation (the chip against the Python model, and the model against a reference library) and the end-to-end sessions.
+Ten bugs injected on purpose are all caught. The Ascon round is proven equal to the standard for every state (`formal/ascon_round.sby`). Tested, not proven: the end-to-end sessions, and the Python model of the sponge.
 
 ## What it does not prove
 
-- **It does not judge intent.** It reports facts. A program can toggle the bus, ignore the answer and print a constant. The counter is on the evaluator's side: put a random value in the device, so the constant is wrong, and read the program, whose bytes are now certain.
+- **Facts are not a verdict.** A program can toggle the bus, ignore the answer and print a constant, and its receipt is clean. That case is settled by a proof on the bytes, for every possible answer: `--meets`, see [proof.md](proof.md).
 - **It knows its pins, not the world.** If the agent controls the wiring, it can put a fake device in front of the chip.
 - **The log can stop early.** An agent can leave out what it did after a given receipt. That is why the evaluator must ask for the last one itself.
 - **The challenge travels in clear on the loader pins.** The evaluator must load it before the agent has access.

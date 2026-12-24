@@ -188,7 +188,7 @@ Out of scope: physical attacks, PicoRV32 itself (reused, not re-proven), and pro
 
 ## Physical design
 
-The Tiny Tapeout flow passes at 40 MHz, with no setup or hold violation in any corner. A first attempt at 50 MHz failed setup timing in the slow corner (1.08 V, 125 °C), so I lowered the clock. In that same corner the flow still reports about 27 slow transitions (max slew), which are warnings, not timing failures.
+The Tiny Tapeout flow passes at 40 MHz, with no setup or hold violation in any corner. A first attempt at 50 MHz failed setup timing in the slow corner (1.08 V, 125 °C), so I lowered the clock. In that same corner the flow still reports a few max-capacitance and max-slew warnings (9 and 12). They are not timing failures.
 
 Memory takes most of the flip-flops: 4,096 of 6,255. The witness adds about 850. Hold fixing adds about 6,400 delay cells. A latch-based memory is the obvious next step.
 

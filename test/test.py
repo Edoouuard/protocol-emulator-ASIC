@@ -1235,6 +1235,27 @@ async def test_unit_pulses(dut):
     assert falls & {c for c, _ in out.pin(5)}, "no falling edge met a PIN_OUT: the test proves nothing"
 
 
+@cocotb.test()
+async def test_unit_idle(dut):
+    """SET_IDLE also holds directions during a reload, and output bit 7 of the
+    program never reaches the witness pin."""
+    await reset(dut)
+    await load_program(dut, program(
+        li(1, 0x0080), pinv(OUT, 0, 0, 1, 1),
+        li(1, 0x2002), li(2, 0x6000), pinv(TIMER, SET_IDLE, 0, 1, 2), HALT))
+    await ClockCycles(dut.clk, RECEIPT_CYCLES)     # the receipt of the load is out
+    assert int(dut.uo_out.value) == 0x80, f"the program moved the witness pin: {int(dut.uo_out.value):#x}"
+    assert int(dut.uio_oe.value) == 0, "SET_IDLE must wait for the reload"
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, 20)              # before the first bit of the receipt
+    state = [int(s.value) for s in (dut.uo_out, dut.uio_out, dut.uio_oe)]
+    assert state == [0x82, 0x20, 0x60], f"idle state {state}"
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    state = [int(s.value) for s in (dut.uo_out, dut.uio_out, dut.uio_oe)]
+    assert state == [0x80, 0, 0], f"after a chip reset {state}"
+
+
 # ---------------------------------------------------------------------------
 # Devices that are not ideal
 # ---------------------------------------------------------------------------
@@ -1366,6 +1387,8 @@ async def test_witness_facts(dut):
         li(2, 20), pinv(TIMER, SET_LIMIT, 0, 2),
         li(2, 4), pinv(WAIT_PIN, 0, 0, 2, 2), HALT), []             # gives up; reads ui[2]
     await load_and_log(dut, log, image)
+    empty = pinv_receipt.parse(log[0][1][:24])
+    assert empty["cycles"] == empty["ops"] == empty["loads"] == 0, f"nothing has run yet: {empty}"
     await ClockCycles(dut.clk, 300)
     for level in (1, 0, 1, 0, 1, 0):
         set_ui_bit(dut, 3, level)
@@ -1412,6 +1435,11 @@ async def test_witness_challenge_once(dut):
     and only before a program. Later it is an ordinary, recorded load."""
     second = proven_image("uart_echo")
     await reset(dut)
+    # A challenge that would be a valid program: it must not reach the memory.
+    await load_challenge(dut, program(li(1, 1), pinv(OUT, 0, 0, 1, 1), HALT))
+    await ClockCycles(dut.clk, 200)
+    assert int(dut.uo_out.value) == 0x80, "the challenge was executed"
+    await reset_again(dut)
     await load_challenge(dut, CHALLENGE)
     r = cocotb.start_soon(read_receipt(dut))
     await load_challenge(dut, second)

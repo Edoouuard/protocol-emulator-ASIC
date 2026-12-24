@@ -34,7 +34,7 @@ PinV is the open-source [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V c
 | Security: bounded waits, program lock, timing non-interference — all proven | ✅ |
 | Waveform serializer (`PULSE`): WS2812 LED demo | ✅ |
 | Witness: signed receipts against reward hacking, proven and tested | ✅ (GDS with it: see CI) |
-| Functional proof of the SPI, I2C and UART programs, for every input | ✅ |
+| Functional proof of the SPI, I2C, UART and SPI firewall programs, for every input | ✅ |
 | Idle pin state during reloads (`SET_IDLE`) | ✅ |
 | SPI bus firewall demo (reads pass, writes and erases blocked) | ✅ |
 | GDS + precheck passing (40 MHz) | ✅ |

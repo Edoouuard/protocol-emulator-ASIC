@@ -21,7 +21,11 @@
  * Hardening:
  *   - the program locks itself (LOCK): the host cannot reload PinV;
  *   - idle state (SET.IDLE): flash CS_n stays high even during a reload;
- *   - bounded waits (SET.LIMIT): a host that stops mid-byte cannot hang it.
+ *   - a command abandoned half-way is dropped when the host deselects: it
+ *     never mixes with the next one;
+ *   - bounded waits (SET.LIMIT) while no command is being received.
+ *
+ * specs/spi_firewall.py states what it guarantees; tools/pinv_prove.py proves it.
  */
 #include "pinv.h"
 
@@ -55,7 +59,6 @@ _start:
     PIN_OUT(zero, t0, t1)
     li   t0, FW_LIMIT
     SET_LIMIT(t0)
-    li   s0, HSCK | HCS
     li   s1, HSCK
     li   a1, HCS
     li   a2, (HSCK | HMOSI) >> 1
@@ -73,16 +76,20 @@ idle:
     /* Receive the opcode from the host; the flash sees nothing yet. */
     li   a3, 0
     li   a5, 8
-rx:
-    WAIT_PIN(zero, s0, s1)              /* SCK high, CS_n still low */
-    CHECK_TIMEOUT
-    PIN_IN(t0)
-    srli t0, t0, 3                      /* MOSI */
+rx: PIN_IN(t0)                          /* poll until SCK is high */
+    and  t1, t0, a1
+    bnez t1, idle                       /* host gave up: forget these bits */
+    and  t1, t0, s1
+    beqz t1, rx
+    srli t0, t0, 3                      /* MOSI, from the same look at the pins */
     andi t0, t0, 1
     slli a3, a3, 1
     or   a3, a3, t0
-    WAIT_PIN(zero, s0, zero)            /* SCK low, CS_n still low */
-    CHECK_TIMEOUT
+3:  PIN_IN(t0)                          /* poll until SCK is low */
+    and  t1, t0, a1
+    bnez t1, idle
+    and  t1, t0, s1
+    bnez t1, 3b
     addi a5, a5, -1
     bnez a5, rx
 
@@ -97,6 +104,8 @@ rx:
 
 blocked:
     WAIT_PIN(zero, a1, a1)              /* let the host finish, flash untouched */
+    PIN_IN(zero)                        /* if that gave up, it is no timeout of the
+                                           next command: clear the flag */
     li   a0, '!'
     call uart_tx
     mv   a0, a3

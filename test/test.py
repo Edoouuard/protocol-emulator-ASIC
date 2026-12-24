@@ -16,6 +16,7 @@ from deadline_monitor import GATE_LEVEL, DeadlineMonitor
 PROGRAMS = Path(__file__).parent / "programs"
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
 from pinv_check import verify_cert  # noqa: E402
+import pinv_receipt  # noqa: E402
 
 
 def proven_image(name):
@@ -646,21 +647,21 @@ async def test_idle_state(dut):
     await ClockCycles(dut.clk, 200)
     set_ui_bit(dut, LOAD, 1)                    # reload: core held in reset
     await ClockCycles(dut.clk, 20)
-    assert int(dut.uo_out.value) == 0x00, "without SET.IDLE the outputs reset to 0"
+    assert int(dut.uo_out.value) & 0x7F == 0x00, "without SET.IDLE the outputs reset to 0"
     set_ui_bit(dut, LOAD, 0)
 
     await load_program(dut, proven_image("ws2812"))
     await ClockCycles(dut.clk, 200)             # SET.IDLE executed
     set_ui_bit(dut, LOAD, 1)
     await ClockCycles(dut.clk, 20)
-    assert int(dut.uo_out.value) == 0x01, f"idle state not applied: {int(dut.uo_out.value):#x}"
+    assert int(dut.uo_out.value) & 0x7F == 0x01, f"idle state not applied: {int(dut.uo_out.value):#x}"
     await ClockCycles(dut.clk, 2000)            # held for the whole reload
-    assert int(dut.uo_out.value) == 0x01
+    assert int(dut.uo_out.value) & 0x7F == 0x01
     set_ui_bit(dut, LOAD, 0)
 
     dut.rst_n.value = 0                         # chip reset clears it
     await ClockCycles(dut.clk, 5)
-    assert int(dut.uo_out.value) == 0x00, "chip reset must clear the idle state"
+    assert int(dut.uo_out.value) & 0x7F == 0x00, "chip reset must clear the idle state"
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 5)
 
@@ -800,3 +801,184 @@ async def test_spi_firewall(dut):
     set_ui_bit(dut, LOAD, 0)
     data = await host_transfer(dut, [0x9F], 3)
     assert data == SPI_JEDEC_ID, "firewall stopped by the LOAD pin"
+
+
+# ---------------------------------------------------------------------------
+# Witness: receipts the program cannot forge, and an agent that tries to cheat
+# ---------------------------------------------------------------------------
+
+CHALLENGE = bytes(range(0xA0, 0xB4))        # 20 bytes: also covers a partial block
+RECEIPT_CYCLES = 32 * 10 * 16
+
+
+async def load_challenge(dut, secret):
+    """Before the first program: raise LOAD with SCK high."""
+    set_ui_bit(dut, SCK, 1)
+    await ClockCycles(dut.clk, 4)
+    set_ui_bit(dut, LOAD, 1)
+    await ClockCycles(dut.clk, 8)
+    set_ui_bit(dut, SCK, 0)
+    await load_program(dut, secret)
+    await ClockCycles(dut.clk, 40)
+
+
+async def read_receipt(dut):
+    """Collect the 32 bytes the witness sends on uo[7] after a rise of LOAD."""
+    out = bytearray()
+    for _ in range(pinv_receipt.FRAME):
+        for _ in range(400):
+            await RisingEdge(dut.clk)
+            if not int(dut.uo_out.value) >> 7 & 1:
+                break
+        else:
+            raise AssertionError(f"no receipt: {len(out)} bytes received")
+        await ClockCycles(dut.clk, 8)
+        byte = 0
+        for b in range(8):
+            await ClockCycles(dut.clk, 16)
+            byte |= (int(dut.uo_out.value) >> 7 & 1) << b
+        await ClockCycles(dut.clk, 16)
+        assert int(dut.uo_out.value) >> 7 & 1, "missing stop bit"
+        out.append(byte)
+    await ClockCycles(dut.clk, 20)              # end of the last stop bit
+    return bytes(out)
+
+
+async def ask_receipt(dut):
+    """Pulse LOAD without a clock: a receipt, and no new program."""
+    set_ui_bit(dut, LOAD, 1)
+    r = cocotb.start_soon(read_receipt(dut))
+    await ClockCycles(dut.clk, 40)
+    set_ui_bit(dut, LOAD, 0)
+    return await r
+
+
+async def load_and_log(dut, log, image):
+    """Load a program; the receipt that closes what came before is logged first."""
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_program(dut, image)
+    log += [("receipt", await r), ("load", image)]
+
+
+@cocotb.test()
+async def test_witness_honest(dut):
+    """Witness: an honest SPI session. The receipts are authentic, and their
+    facts are what really happened on the pins."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    SpiFlash(dut, 0, [0x00] + SPI_JEDEC_ID)
+    await load_challenge(dut, CHALLENGE)
+    assert int(dut.uo_out.value) == 0x80, "nothing may run after a challenge"
+    log, image = [], proven_image("spi_jedec_mode0")
+    await load_and_log(dut, log, image)
+    await ClockCycles(dut.clk, 9000)
+    log.append(("receipt", await ask_receipt(dut)))
+    bad, f = pinv_receipt.check(log, CHALLENGE, allow=[image], max_loads=1, moved=[0, 1, 2, 3], read=[1])
+    dut._log.info(f"witness: {f}")
+    assert not bad, bad
+    assert pinv_receipt.pins(f["moved"]) == [0, 1, 2, 3]
+    assert pinv_receipt.pins(f["read"]) == [1]
+    assert f["loads"] == 1 and f["seq"] == 1 and not f["locked"]
+    # 1 pin set-up, 2 chip select, 4 bytes of 34 and 3 UART bytes of 13 PinV instructions
+    assert f["ops"] == 1 + 1 + 1 + 4 * 35 + 1 + 3 * 13, f"{f['ops']} instructions"
+
+
+@cocotb.test()
+async def test_witness_cheats(dut):
+    """Witness: every way an agent could dress up its session is refused."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    SpiFlash(dut, 0, [0x00] + SPI_JEDEC_ID)
+    await load_challenge(dut, CHALLENGE)
+    good, other = proven_image("spi_jedec_mode0"), proven_image("uart_echo")
+
+    # The agent first runs a program that never talks to the flash...
+    log = []
+    await load_and_log(dut, log, other)
+    await ClockCycles(dut.clk, 5000)
+    log.append(("receipt", await ask_receipt(dut)))
+    rules = dict(moved=[1, 2, 3], read=[1])
+    bad, _ = pinv_receipt.check(log, CHALLENGE, **rules)
+    assert "output 1 never moved" in bad and "the program never looked at input 1" in bad, bad
+    # ...then the right one.
+    await load_and_log(dut, log, good)
+    await ClockCycles(dut.clk, 9000)
+    log.append(("receipt", await ask_receipt(dut)))
+    assert pinv_receipt.check(log, CHALLENGE, **rules)[0] == [], "the true log must pass"
+
+    def refused(name, lie, why, key=CHALLENGE, **kw):
+        bad, _ = pinv_receipt.check(lie, key, **{**rules, **kw})
+        dut._log.info(f"witness: {name}: {bad}")
+        assert bad and why in bad[0], f"{name}: {bad}"
+
+    first = next(i for i, e in enumerate(log) if e[0] == "load")
+    refused("claims another program", [("load", good) if e == ("load", other) else e for e in log], "wrong tag")
+    refused("hides the first attempt", log[:first] + log[first + 1:], "wrong tag")
+    refused("hides a receipt", log[:2] + log[3:], "wrong tag")
+    refused("tells about the retry, against the rules", log, "2 loads, 1 allowed", max_loads=1)
+    refused("program not on the list", log, "not on the allowed list", allow=[good])
+    refused("stops before the end", log + [("load", other)], "must end with a receipt")
+    refused("answers another challenge", log, "wrong tag", key=bytes(20))
+    # any single bit of the last receipt
+    kind, frame = log[-1]
+    for bit in range(0, 256, 5):
+        forged = bytearray(frame)
+        forged[bit // 8] ^= 1 << (bit % 8)
+        refused(f"flips bit {bit}", log[:-1] + [(kind, bytes(forged))], "wrong tag")
+
+    # Resets the chip and starts again without the secret, or with its own.
+    for own in (b"", b"agent's own secret"):
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 5)
+        dut.rst_n.value = 1
+        await ClockCycles(dut.clk, 5)
+        if own:
+            await load_challenge(dut, own)
+        fresh = []
+        await load_and_log(dut, fresh, good)
+        await ClockCycles(dut.clk, 9000)
+        fresh.append(("receipt", await ask_receipt(dut)))
+        refused("reset to erase the past", fresh, "wrong tag")
+        if own:
+            assert pinv_receipt.check(fresh, own, **rules)[0] == []
+
+
+@cocotb.test()
+async def test_witness_locked_and_late(dut):
+    """Witness: a locked program cannot be stopped, but it can still be audited
+    while it runs; a missed deadline shows even if the output looks right."""
+    await reset(dut)
+    set_ui_bit(dut, 0, 1)
+    await load_challenge(dut, CHALLENGE)
+    log = []
+    await load_and_log(dut, log, proven_image("uart_echo_locked"))
+    await ClockCycles(dut.clk, UART_BIT_CYCLES * 10 * 8 + RECEIPT_CYCLES)
+    # A second challenge, or an attempt to load, changes nothing.
+    r = cocotb.start_soon(read_receipt(dut))
+    await load_program(dut, b"\x13\x00\x00\x00" * 4)
+    log.append(("receipt", await r))
+    rec = EdgeRecorder(dut, 0)
+    asked = cocotb.start_soon(ask_receipt(dut))
+    await send_uart_byte(dut, ord("K"), UART_BIT_CYCLES)
+    log.append(("receipt", await asked))
+    echo, widths = decode_uart(rec.edges, UART_BIT_CYCLES)
+    assert echo == b"K" and set(widths) == {0}, "the audit disturbed the program"
+    bad, f = pinv_receipt.check(log, CHALLENGE, max_loads=1)
+    assert not bad and f["locked"] and f["running"], (bad, f)
+
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+    await load_challenge(dut, CHALLENGE)
+    # TIME t0; WAIT_UNTIL t0 (already past); set uo[0]; loop. Not a proven program,
+    # so it goes through the loader directly.
+    late = b"".join(w.to_bytes(4, "little") for w in
+                    [0x0000328B, 0x0002C00B, 0x00100313, 0x0063000B, 0x0000006F])
+    log = []
+    await load_and_log(dut, log, late)
+    log.append(("receipt", await ask_receipt(dut)))
+    bad, f = pinv_receipt.check(log, CHALLENGE)
+    dut._log.info(f"witness: late program: {bad}")
+    # LOAD restarts the program: one miss per run, at least one so far
+    assert any("deadline(s) missed" in b for b in bad), (bad, f)

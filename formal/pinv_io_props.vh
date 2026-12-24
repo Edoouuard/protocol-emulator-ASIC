@@ -119,6 +119,15 @@
         if (pcpi_ready && $past(f_tick) && $past(f_busy) && $past(f_future))
             assert ($past(counter) == $past(deadline));
 
+        // E1. What the witness is told. One event per answer, at the same cycle...
+        assert (ev_op == pcpi_ready);
+        // ...a miss exactly when a deadline wait was answered at another cycle than
+        // its deadline: every late edge is reported, and no exact one is.
+        assert (ev_miss == (pcpi_ready && (($past(f3) == F_WAIT_UNTIL && $past(counter) != $past(pcpi_rs1))
+                                        || ($past(f_tick) && $past(counter) != $past(deadline)))));
+        // ...and a wait that started in time is never called a miss.
+        if (pcpi_ready && $past(f_busy) && $past(f_future)) assert (!ev_miss || $past(f3) == F_WAIT_PIN);
+
         // P5. WAIT_UNTIL and WAIT_PIN return the cycle at which they were released; TIME the current cycle.
         if (pcpi_ready && ($past(f3) == F_WAIT_UNTIL || $past(f3) == F_WAIT_PIN || $past(f3) == F_TIME
                            || ($past(f3) == F_TIMER && $past(f7) == 7'd1)))

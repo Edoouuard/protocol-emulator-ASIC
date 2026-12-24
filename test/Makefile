@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v pinv_io.v pinv_loader.v picorv32.v
+PROJECT_SOURCES = project.v pinv_io.v pinv_loader.v pinv_witness.v picorv32.v
 
 export GATES
 

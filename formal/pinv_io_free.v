@@ -14,13 +14,17 @@ module pinv_io (
     input  wire [15:0] pins_in,
     output wire [15:0] pins_out,
     output wire [7:0]  uio_oe,
-    output wire        lock_req
+    output wire        lock_req,
+    output wire        ev_op, ev_miss, ev_timeout,
+    output wire [15:0] ev_read
 );
     (* anyseq *) reg        f_wr, f_wait, f_ready;
     (* anyseq *) reg [31:0] f_rd;
     (* anyseq *) reg [15:0] f_out;
     (* anyseq *) reg [7:0]  f_oe;
     (* anyseq *) reg        f_lock;
+    (* anyseq *) reg [18:0] f_ev;
+    assign {ev_op, ev_miss, ev_timeout, ev_read} = f_ev;
     // The real unit only raises lock_req when out of reset (proven in
     // pinv_io_props.vh, P8 and K0): free otherwise.
     reg lock_q = 1'b0;

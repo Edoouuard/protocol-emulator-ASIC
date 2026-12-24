@@ -1,0 +1,86 @@
+# The witness: a chip that testifies
+
+PinV programs are small, and an AI agent can write them. That raises a question that has nothing to do with protocols: when the agent says "it works", how do you know?
+
+Agents trained or scored on a result sometimes get the result without doing the work. They hard-code the expected answer, retry in silence until something passes, or edit the log. This is called reward hacking. Software logs do not settle it, because they live in the environment the agent controls.
+
+PinV moves the log into hardware. A block called the witness records what happens on the chip and signs it. The program cannot read it, write it, stop it, or tell that it is there.
+
+## A session
+
+1. **Challenge.** The evaluator resets the chip and loads at least 16 secret random bytes. They go into the witness only, never into memory.
+2. **Work.** The agent takes over: it loads programs, runs them, tries again. It keeps a log of what it loaded and of the receipts the chip sends.
+3. **Audit.** The evaluator asks for the last receipt itself, then runs `tools/pinv_receipt.py` on the log.
+
+```bash
+python3 tools/pinv_receipt.py session.jsonl --challenge $SECRET \
+    --allow spi_jedec.bin --proven --max-loads 3 --moved 1,2,3 --read 1
+```
+
+## What a receipt says
+
+Every rise of LOAD sends 32 bytes on `uo[7]` (UART, 8N1, clk/16: 2.5 Mbaud at 40 MHz): 24 bytes of facts and an 8-byte tag. Numbers are little-endian and stop at their maximum.
+
+| Byte | Fact |
+|---|---|
+| 0 | flags: challenged, locked, running, loaded, overflow; version in bits 7:5 |
+| 1 | receipts sent before this one |
+| 2 | programs loaded |
+| 3 | waits that gave up (`SET_LIMIT`) |
+| 4-5 | deadlines missed |
+| 6-7 | input pins the program looked at (`PIN_IN` counts for all 16) |
+| 8-9 | output pins that moved |
+| 10-11 | input pins that moved |
+| 12-15 | cycles run |
+| 16-18 | PinV instructions completed |
+| 19-21 | cycles in which an output changed |
+| 22-23 | cycles in which an input changed |
+
+Facts add up from the reset on, across programs. A locked program can be audited while it runs, without being disturbed. An unlocked one is restarted by the LOAD pulse.
+
+## Why it cannot be faked
+
+The witness keeps one running Ascon-p[12] sponge (the permutation of NIST SP 800-232). It absorbs the challenge, every byte of every program, and the facts of every receipt, in order. A tag is squeezed from it, and the sponge goes on from there. So each receipt vouches for the whole history since the challenge.
+
+| Attempt | What gives it away |
+|---|---|
+| Claim that another program ran | tag |
+| Hide a failed attempt, or an earlier receipt | tag |
+| Edit a fact | tag |
+| Reset the chip to erase the past | tag: the challenge is gone |
+| Replay an old session | tag: the challenge is new each time |
+| Print the expected answer without talking to the device | facts: the bus pins never moved, the input was never read |
+| Get the right output with broken timing | facts: deadlines missed |
+| Load a program without a timing proof | `--proven`: no certificate for these bytes |
+
+`test/test.py` plays each of these except the last against the chip.
+
+Together with the timing proof, this closes a chain: `pinv_check` proves the exact bytes of a program before it is loaded, and the witness proves that those bytes are the ones that ran.
+
+## What is proven, what is tested
+
+Proven formally, for any program and any use of the pins (`formal/pinv_witness.sby`, `top.sby`, `pinv_io.sby`):
+
+- facts are never lowered or erased, except by a chip reset;
+- every missed deadline, timeout, pin read and pin movement is recorded, and an edge on time is never called a miss;
+- the challenge never reaches the memory, and is refused once a program has been loaded;
+- a program byte is absorbed, or the overflow flag is raised;
+- the program cannot drive the witness pin;
+- a rise of LOAD is always answered, locked or not, unless a receipt is already on its way.
+
+Ten bugs injected on purpose are all caught. Tested, not proven: the Ascon permutation (the chip against the Python model, and the model against a reference library) and the end-to-end sessions.
+
+## What it does not prove
+
+- **It does not judge intent.** It reports facts. A program can toggle the bus, ignore the answer and print a constant. The counter is on the evaluator's side: put a random value in the device, so the constant is wrong, and read the program, whose bytes are now certain.
+- **It knows its pins, not the world.** If the agent controls the wiring, it can put a fake device in front of the chip.
+- **The log can stop early.** An agent can leave out what it did after a given receipt. That is why the evaluator must ask for the last one itself.
+- **The challenge travels in clear on the loader pins.** The evaluator must load it before the agent has access.
+- **Code is what was loaded.** A program that interprets data it receives later can behave in ways its image does not show.
+- **No physical security.** Someone who opens or glitches the chip is out of scope. The key lives in flip-flops and disappears with the power.
+- **The sponge mode is our own**, built on a standard permutation. It has not been reviewed by a cryptographer. The tag is 64 bits: enough against guessing in a live session.
+- **It covers what runs on this chip.** It is a small demonstration of an idea, not a cure for reward hacking in general.
+
+## Where this could go
+
+The same block could sit beside any processor that runs code written by a model: a robot controller, a lab instrument, an accelerator running an evaluation. The pattern is always the same: the evaluator plants a secret, the hardware keeps the record, and the score is paid only on a valid receipt.

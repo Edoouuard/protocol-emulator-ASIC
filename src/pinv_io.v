@@ -79,7 +79,13 @@ module pinv_io (
     input  wire [15:0] pins_in,     // already synchronised
     output reg  [15:0] pins_out,
     output reg  [7:0]  uio_oe,
-    output reg         lock_req     // one-cycle pulse when LOCK executes
+    output reg         lock_req,    // one-cycle pulse when LOCK executes
+
+    // What the witness records (pinv_witness.v). Outputs only: nothing comes back.
+    output reg         ev_op,       // an instruction completed
+    output reg         ev_miss,     // ...a deadline wait, after its deadline
+    output reg         ev_timeout,  // ...a WAIT.PIN that gave up
+    output reg  [15:0] ev_read      // ...pins it looked at
 `ifdef PINV_IO_NI
     , output wire [138:0] f_timing_state   // for the non-interference proof only
 `endif
@@ -287,6 +293,24 @@ module pinv_io (
             endcase
           end
         end
+    end
+
+    // ---- Events for the witness ------------------------------------------
+    // A wait that starts before its deadline ends exactly on it, so a deadline
+    // was missed if and only if the wait ends with the counter elsewhere.
+    wire uses_timer = (funct3 == F_TIMER && funct7[2:0] == 3'd1) || funct3 == F_SHIFT;
+    wire asked      = resetn && mine && !pcpi_ready;
+    always @(posedge clk) begin
+        ev_op      <= asked && !(funct3 == F_WAIT_UNTIL && !deadline_reached)
+                            && !(uses_timer && !tick_reached)
+                            && !(funct3 == F_WAIT_PIN && !pins_match && !pin_expired);
+        ev_miss    <= asked && ((funct3 == F_WAIT_UNTIL && deadline_reached && counter != pcpi_rs1)
+                             || (uses_timer && tick_reached && counter != deadline));
+        ev_timeout <= asked && funct3 == F_WAIT_PIN && pin_expired && !pins_match;
+        ev_read    <= !asked ? 16'd0
+                    : funct3 == F_IN       ? 16'hFFFF
+                    : funct3 == F_WAIT_PIN ? pcpi_rs1[15:0]
+                    : funct3 == F_SHIFT && funct7[0] ? 16'd1 << bit_idx : 16'd0;
     end
 
 `ifdef PINV_IO_NI

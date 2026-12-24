@@ -299,6 +299,20 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 18. Le témoin : une puce qui dit ce qui s'est vraiment passé
+
+**L'idée.** Un agent IA peut écrire les programmes de PinV. Quand il annonce que ça marche, comment le savoir ? Il peut écrire la réponse attendue en dur, recommencer en silence jusqu'à ce que ça passe, ou retoucher le journal. C'est le « reward hacking ». Un journal logiciel ne règle rien : l'agent y a accès.
+
+**La réponse.** Un bloc matériel, le témoin, note ce qui se passe et le signe. Le programme ne peut ni le lire, ni l'écrire, ni l'arrêter. L'évaluateur charge d'abord un secret. Ensuite, chaque octet de chaque programme passe dans une éponge Ascon, et des compteurs notent les échéances manquées, les attentes abandonnées, les broches qui bougent et celles que le programme lit. Chaque montée de LOAD envoie un reçu signé.
+
+**Les tests jouent le tricheur.** Annoncer un autre programme, cacher un essai raté, supprimer un reçu, changer un bit, redémarrer la puce pour effacer le passé : la signature est fausse à chaque fois. Un programme qui affiche un résultat sans parler à la mémoire flash reçoit un reçu authentique, qui le dit.
+
+**Ce que la preuve a trouvé.** Une demande de reçu qui arrive au cycle exact où un reçu démarre est fusionnée avec lui. Aucun test ne l'avait montré. C'est sans danger, et la propriété le dit maintenant.
+
+**Limites.** Le témoin rapporte des faits, pas des intentions. Il connaît ses broches, pas ce qui est branché dessus. Tout est dans `docs/witness.md`.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

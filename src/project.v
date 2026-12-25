@@ -153,6 +153,9 @@ module tt_um_edoouuard_protoemu #(
     // Records what happens and signs it. Its only outputs are its own pin and
     // key_mode, which only acts on the loader: a program cannot observe it.
     wire        witness_tx;
+`ifdef PINV_TOP_FORMAL
+    wire [65:0] f_told;
+`endif
 
     pinv_witness witness (
         .clk(clk), .rst_n(rst_n),
@@ -163,6 +166,9 @@ module tt_um_edoouuard_protoemu #(
         .pins_in(in_s2),
         .pins_level({pins_out[15:8] | ~oe, 1'b0, pins_out[6:0]}),
         .key_mode(key_mode), .tx(witness_tx)
+`ifdef PINV_TOP_FORMAL
+        , .f_told(f_told)
+`endif
     );
 
     assign uo_out  = {witness_tx, pins_out[6:0]};

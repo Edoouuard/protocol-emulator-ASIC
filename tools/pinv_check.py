@@ -371,7 +371,9 @@ MAXSET = 8
 
 
 def mk(kind, vals):
-    vals = frozenset(vals)
+    # The counter has 32 bits, and the chip takes a deadline 2^31 cycles away or
+    # more for one that is already past: an offset is a signed 32-bit number.
+    vals = frozenset(to_signed(v & 0xFFFFFFFF) if kind == "R" else v for v in vals)
     return (kind, vals) if 0 < len(vals) <= MAXSET else None
 
 
@@ -550,6 +552,11 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
     code_end = text_end(elf)
 
     edges, reach, funcs, calls = build_cfg(insns, entry, errors) if insns.get(entry) else ({}, set(), {}, {})
+    for a in sorted(reach):                 # the chip would use x(n - 16) instead
+        i = insns[a]
+        used = [i.word >> k & 31 for k in (7, 15, 20)] if i.custom else map(int, re.findall(r"\bx(\d+)", i.text))
+        if any(n > 15 for n in used):
+            errors.append(f"{where(a)} ({i.text}) uses a register that PinV does not have")
 
     # ---- deadline values, from the code ------------------------------------
     def store_check(i, st):
@@ -560,7 +567,8 @@ def check(elf, verbose=False, report=None, image=None, cert=None):
             errors.append(f"store at {where(i.addr)} ({i.text}): address not known statically; it could "
                           f"overwrite the proven code")
             return
-        for addr in sorted((x + int(m.group(1), 0)) & 0xFFFFFFFF for x in base[1]):
+        # The chip ignores the low bits of a misaligned address.
+        for addr in sorted((x + int(m.group(1), 0)) & 0xFFFFFFFF & -width for x in base[1]):
             if any((b % MEM_BYTES) < code_end for b in range(addr, addr + width)):
                 errors.append(f"store at {where(i.addr)} writes 0x{addr:x}, which is (or aliases, "
                               f"modulo {MEM_BYTES}) the program's code")

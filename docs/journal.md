@@ -337,6 +337,28 @@ Ce journal raconte la construction de PinV dans l'ordre, en langage simple. Pour
 
 ---
 
+## Étape 21. Ce qu'un programme ne pourra jamais faire
+
+**L'angle mort.** La preuve de l'étape 19 dit que le programme fait son travail. Elle ne dit pas qu'il ne fait rien d'autre. Un piège lit correctement la mémoire flash pour tous les identifiants, et lève en plus une broche cachée quand un octet vaut `0x5A`. La preuve l'accepte.
+
+**La réponse.** Une politique de quatre règles, assez courte pour être relue par un humain : broches autorisées, broches à ne jamais forcer à 1, attentes bornées, verrouillage permis ou non. `pinv_guard.py` la prouve à partir des octets, pour toutes les entrées. Cela couvre aussi les LED, qui n'ont pas de preuve fonctionnelle.
+
+**Deux personnes.** `pinv_gate.py` ne libère un programme que si toutes les preuves tiennent et si deux clés différentes ont signé. Deux signatures sur un tricheur ne suffisent pas : la preuve le refuse quand même.
+
+**Limites.** Cette porte est un logiciel, hors de la puce. Le circuit n'a pas changé. Tout est dans `docs/guardrails.md`.
+
+---
+
+## Étape 22. Cinq protocoles de plus, et des outils attaqués
+
+**La flexibilité.** C'est le premier critère du jury. JTAG, SWD, émission CAN, cible I2C et réception PS/2 ont été ajoutés comme de simples programmes. Le jeu d'instructions n'a pas changé.
+
+**L'attaque.** Un agent qui n'avait pas écrit les outils a cherché des programmes faux acceptés à tort. Il en a trouvé douze, dont un qui envoyait un effacement à la flash. Deux bugs du témoin ont aussi été trouvés : le dernier cycle d'un programme était perdu, et un reçu pouvait être falsifié après deux chargements trop rapprochés. Tout est corrigé.
+
+**À retenir.** Un outil qui dit « prouvé » est lui-même un programme. Il lui faut un adversaire.
+
+---
+
 ## Ce qui reste à faire
 
 1. Relire le compte rendu pour le jury (`docs/writeup.md`).

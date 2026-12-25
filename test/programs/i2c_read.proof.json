@@ -2,9 +2,9 @@
  "format": "pinv-proof-1",
  "elf": "build/i2c_read.elf",
  "status": "proven",
- "image_size": 392,
- "image_sha256": "11163e31dbdd58f9be7f544736ebfe53a7849b3790cfadfa717c6883bb8dd602",
- "checker_sha256": "b75607720c5e0a3b263b657f76ca56c6e8aeae79f0dcf0bd5ac0c26c043eb3ec",
+ "image_size": 404,
+ "image_sha256": "27e0ea2f0246e1d221fa5133e0e89eee2c5e1a65f3aa9497a19a14aa8286c832",
+ "checker_sha256": "bfdfe1488b394f0460f4b569cb32c312382d048b3b26f3165b5b390b1ef000bc",
  "deadlines": {
   "found": 11,
   "analysed": 11,
@@ -12,78 +12,78 @@
   "unreachable": 1,
   "list": [
    {
-    "at": "0x7c",
-    "anchor": "0x76",
+    "at": "0x88",
+    "anchor": "0x82",
     "worst": 10,
     "deadline": 200,
     "declared": 187
    },
    {
-    "at": "0x86",
-    "anchor": "0x7c",
+    "at": "0x92",
+    "anchor": "0x88",
     "worst": 17,
     "deadline": 187,
     "declared": 187
    },
    {
-    "at": "0x96",
-    "anchor": "0x90",
+    "at": "0xa2",
+    "anchor": "0x9c",
     "worst": 11,
     "deadline": 200,
     "declared": 187
    },
    {
-    "at": "0xa4",
-    "anchor": "0x9e",
+    "at": "0xb0",
+    "anchor": "0xaa",
     "worst": 10,
     "deadline": 200,
     "declared": 187
    },
    {
-    "at": "0xae",
-    "anchor": "0xa4",
+    "at": "0xba",
+    "anchor": "0xb0",
     "worst": 17,
     "deadline": 187,
     "declared": 187
    },
    {
-    "at": "0xc2",
-    "anchor": "0xbc",
+    "at": "0xce",
+    "anchor": "0xc8",
     "worst": 11,
     "deadline": 200,
     "declared": 187
    },
    {
-    "at": "0xd0",
-    "anchor": "0xca",
+    "at": "0xdc",
+    "anchor": "0xd6",
     "worst": 10,
     "deadline": 187,
     "declared": 187
    },
    {
-    "at": "0xee",
-    "anchor": "0x104",
+    "at": "0xfa",
+    "anchor": "0x110",
     "worst": 52,
     "deadline": 200,
     "declared": 187
    },
    {
-    "at": "0x104",
-    "anchor": "0xf6",
+    "at": "0x110",
+    "anchor": "0x102",
     "worst": 22,
     "deadline": 187,
     "declared": 187
    },
    {
-    "at": "0x150",
-    "anchor": "0x146",
+    "at": "0x15c",
+    "anchor": "0x152",
     "worst": 16,
     "deadline": 64,
     "declared": 64
    },
    {
-    "at": "0x158",
-    "anchor": "0x150",
+    "at": "0x164",
+    "anchor": "0x15c",
     "worst": 13,
     "deadline": 64,
     "declared": 64

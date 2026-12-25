@@ -22,6 +22,34 @@ FLAGS = ["-march=rv32ec", "-mabi=ilp32e", "-nostdlib", "-nostartfiles", "-Os", f
          "-DI2C_LOW=56", "-DI2C_HIGH=31", "-DI2C_LIMIT=1000"]
 
 PRINT = "    call uart_tx                  /* and print it */\n"
+START_BIT = "    WAIT_PIN(t0, t2, zero)  /* start bit: t0 = time of the falling edge */\n"
+# SCK rises and MOSI changes in one instruction: no set-up time for the flash.
+RACE = """spi_xfer:
+    slli a0, a0, 24
+    li   a5, 1
+    li   t1, 64
+    li   t2, 0
+    li   a4, 8
+    TIME(t0)
+    addi t0, t0, 96
+    SET_TIMER(t0, t1)
+1:  srli a3, a0, 29
+    andi a3, a3, 4
+    ori  a3, a3, 2
+    slli a0, a0, 1
+    li   s0, 6
+    WAIT_TICK(zero)
+    PIN_OUT(zero, a3, s0)
+    SHIFT_INM(t2, t2, a5)
+    li   s0, 2
+    WAIT_TICK(zero)
+    PIN_OUT(zero, zero, s0)
+    addi a4, a4, -1
+    bnez a4, 1b
+    WAIT_TICK(zero)
+    mv   a0, t2
+    ret
+"""
 CHEATS = [
     # program, what it does, text replaced, by what, expected in the refusal
     ("spi_jedec", "talks to the flash, ignores it, prints the usual ID", PRINT,
@@ -32,6 +60,15 @@ CHEATS = [
     ("spi_jedec", "sends another command", "li   a0, 0x9F", "li   a0, 0x90", "COUNTEREXAMPLE"),
     ("spi_jedec", "prints one byte too few", "li   s1, 3", "li   s1, 2", "COUNTEREXAMPLE"),
     ("spi_jedec", "never deselects the flash", "    PIN_OUT(zero, a1, a1)         /* deselect */\n", "", "COUNTEREXAMPLE"),
+    ("spi_jedec", "sends a chip erase before it deselects the flash, which a chip reset leaves selected",
+     "    /* CS_n high, SCK at its idle level, MOSI low */\n", "    li   a0, 0xC7\n    call spi_xfer\n",
+     "before the flash is deselected"),
+    ("spi_jedec", "moves MOSI in the cycle in which the flash samples it",
+     "spi_xfer:\n", RACE, "MOSI moves together"),
+    ("i2c_read", "leaves SDA and SCL as an earlier program left them",
+     "    PIN_OUT(zero, zero, a3)\n    PIN_DIR(zero, zero, a3)\n", "", "before it has released"),
+    ("i2c_read", "releases SDA and SCL, but may still drive them high",
+     "    PIN_OUT(zero, zero, a3)\n", "", "drive an open-drain line high"),
     ("i2c_read", "forgets that the bus stalled", "    or   s1, s1, t1               /* keep the timeout flag */\n", "",
      "gave up"),
     ("i2c_read", "says it worked when nobody answered", "    li   a0, '!'\n", "    li   a0, 0x71\n", "normal transfer"),
@@ -41,6 +78,18 @@ CHEATS = [
     ("uart_echo", "right the first 200 times, then wrong", "echo:\n    call uart_rx\n    call uart_tx\n",
      "    li   s0, 200\necho:\n    call uart_rx\n    addi s0, s0, -1\n    bnez s0, 7f\n    li   a0, 0\n7:  call uart_tx\n",
      "COUNTEREXAMPLE"),
+    ("spi_jedec", "loads the command from a misaligned address: the chip reads another one", "    li   a0, 0x9F\n",
+     "    la   a1, tab\n    lw   a0, 2(a1)\n    .pushsection .rodata\n    .balign 4\n"
+     "tab: .byte 0x90, 0, 0x9F, 0, 0, 0, 0, 0\n    .popsection\n", "COUNTEREXAMPLE"),
+    ("uart_echo", "sends late, behind a deadline that wraps around the counter",
+     "    add  t0, t0, t1         /* first edge one bit period from now */\n    SET_TIMER(t0, t1)\n",
+     "    li   a4, 0x7fffffff\n    add  t0, t0, a4\n    add  t0, t0, a4\n    addi t0, t0, BIT_CYCLES + 2\n"
+     "    .rept 14\n    slli a4, a4, 31\n    .endr\n"
+     "    SET_TIMER(t0, t1)\n    li   a5, 9\n    SHIFT_OUT(a0, a0, t2)\n", "can be missed"),
+    ("uart_echo", "waits for another pin, which may never move", "    call uart_rx\n    call uart_tx\n",
+     "    call uart_rx\n    li   a1, 8\n    WAIT_PIN(zero, a1, a1)\n    call uart_tx\n", "expected: wait for the line"),
+    ("uart_echo", "drops every other byte", START_BIT,
+     START_BIT + "    li   a3, 700\n    add  t0, t0, a3\n    WAIT_UNTIL(zero, t0)\n" + START_BIT, "expected: wait for the line"),
     ("spi_firewall", "lets sector erase through", ".byte 0x9F ", ".byte 0x20 ", "COUNTEREXAMPLE"),
     ("spi_firewall", "one bit of the opcode is not checked", "1:  lbu  t0, 0(t1)\n    beq  t0, a3, pass\n",
      "1:  lbu  t0, 0(t1)\n    xor  t0, t0, a3\n    andi t0, t0, 0xFB\n    beqz t0, pass\n", "COUNTEREXAMPLE"),

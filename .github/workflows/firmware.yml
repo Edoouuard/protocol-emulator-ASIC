@@ -19,5 +19,7 @@ jobs:
         run: |
           pip install z3-solver yices-solver
           python3 tools/prove_tests/run.py
+      - name: Prove what the programs can never do, and refuse the traps and the forged approvals
+        run: python3 tools/guard_tests/run.py
       - name: Every test image carries a valid proof certificate
         run: for b in test/programs/*.bin; do python3 tools/pinv_check.py --verify "$b" "${b%.bin}.proof.json"; done

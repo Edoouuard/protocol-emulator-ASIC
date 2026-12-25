@@ -14,6 +14,9 @@
     always @(posedge clk) if (f_age != 2'd3) f_age <= f_age + 2'd1;
     always @(*) if (f_age != 2'd3) assume (!rst_n);
 
+    reg [15:0] f_pins1, f_pins2;    // the pins one and two cycles ago
+    always @(posedge clk) begin f_pins1 <= {uio_in, ui_in}; f_pins2 <= f_pins1; end
+
     always @(posedge clk) if (f_past) begin
         // T1. The loader never writes memory while the program runs:
         // every loader write happens while the core is held in reset.
@@ -36,6 +39,22 @@
         if ($past(key_mode && !loaded)) assert (!loaded);
         // S2. The witness pin belongs to the witness.
         assert (uo_out[7] == witness_tx);
+
+        // S3. The program's pins are the pins of the chip.
+        assert (uo_out[6:0] == pins_out[6:0] && uio_out == pins_out[15:8] && uio_oe == oe);
+        // S4. The witness is told what really happens: every byte the loader receives,
+        // the state of the chip, the events of the pin unit...
+        assert (f_told[65:48] == {in_s2[7], in_s2[7] && !locked, in_s2[6], ld_we, ld_data,
+                                  loaded, locked, core_resetn, ev_op, ev_miss, ev_timeout});
+        assert (f_told[47:32] == ev_read);
+        // ...the input pins, two cycles later (synchronisers), and the levels the chip
+        // drives: an output that is not enabled is released, so it reads 1.
+        if (f_age >= 2'd2) assert (f_told[31:16] == f_pins2);
+        assert (f_told[15:0] == {uio_out[7] | !uio_oe[7], uio_out[6] | !uio_oe[6],
+                                 uio_out[5] | !uio_oe[5], uio_out[4] | !uio_oe[4],
+                                 uio_out[3] | !uio_oe[3], uio_out[2] | !uio_oe[2],
+                                 uio_out[1] | !uio_oe[1], uio_out[0] | !uio_oe[0],
+                                 1'b0, uo_out[6:0]});
 
         // K1. Once locked, the chip stays locked until it is reset.
         if ($past(locked) && $past(rst_n)) assert (locked);

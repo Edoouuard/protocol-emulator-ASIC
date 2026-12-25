@@ -54,7 +54,8 @@ def gen(out, count, seed):
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rnd = random.Random(seed)
-    for i in range(count):
+    i = 0
+    while i < count:
         s = ["    .globl _start", "_start:"]
         s += [f"    li {r}, {rnd.choice([rnd.getrandbits(32), rnd.getrandbits(5), 0xFFFFFFFF, 0x80000000])}" for r in R]
         s += [f"    sw x0, {SCRATCH + 4 * k}(x0)" for k in range(4)]
@@ -72,8 +73,10 @@ def gen(out, count, seed):
                         f.with_suffix(".S")], check=True)
         subprocess.run(["riscv64-unknown-elf-objcopy", "-O", "binary", f.with_suffix(".elf"), f.with_suffix(".bin")],
                        check=True)
-        assert f.with_suffix(".bin").stat().st_size <= SCRATCH, "program too long"
         image = f.with_suffix(".bin").read_bytes()
+        if len(image) > SCRATCH:                # rare: draw this program again
+            continue
+        i += 1
         image += bytes(512 - len(image))
         f.with_suffix(".hex").write_text("\n".join(
             f"{int.from_bytes(image[k:k + 4], 'little'):08x}" for k in range(0, 512, 4)))

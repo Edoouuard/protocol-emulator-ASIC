@@ -116,6 +116,8 @@ def check(log, challenge, allow=None, max_loads=None, moved=(), read=(),
             if not data:
                 return [f"entry {n}: empty program"], None
             loads += 1
+            if facts and facts["locked"]:
+                return [f"entry {n}: a load after the chip was locked"], None
             if allow is not None and data not in allow:
                 return [f"entry {n}: a program that is not on the allowed list was loaded"], None
             w.load(data)
@@ -132,15 +134,22 @@ def check(log, challenge, allow=None, max_loads=None, moved=(), read=(),
         if facts["seq"] != min(seq, 255) or facts["loads"] != min(loads, 255):
             return [f"entry {n}: {facts['loads']} loads and {facts['seq']} earlier receipts, "
                     f"the log shows {loads} and {seq}"], None
+        # The first byte of a load that comes at once after another can enter the sponge
+        # before the receipt between them. The tag then also fits the log in which that byte
+        # is 0 and its bits are flipped in the flags (byte 0). So the flags must make sense:
+        # no lost byte, loaded if anything was, running only if locked (LOAD stops the core
+        # otherwise), and no load after a lock (below).
+        if facts["overflow"]:
+            return [f"entry {n}: bytes arrived faster than the witness could absorb them"], None
+        if facts["loaded"] != (loads > 0) or facts["running"] and not facts["locked"]:
+            return [f"entry {n}: impossible flags"], None
         seq += 1
     if last != "receipt":
         return ["the log must end with a receipt: what follows the last one is not vouched for"], None
 
     bad = []
-    if facts["overflow"]:
-        bad.append("bytes arrived faster than the witness could absorb them")
-    if max_loads is not None and facts["loads"] > max_loads:
-        bad.append(f"{facts['loads']} loads, {max_loads} allowed")
+    if max_loads is not None and loads > max_loads:         # the counter of the chip stops at 255
+        bad.append(f"{loads} loads, {max_loads} allowed")
     if not facts["cycles"]:
         bad.append("no program ever ran")
     if facts["misses"] and not allow_misses:

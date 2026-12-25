@@ -1,27 +1,25 @@
-# PinV: a protocol emulator whose timing is proven
+# PinV: a new protocol is a new program, and its timing is proven
 
 PinV is my entry for the Jane Street × Tiny Tapeout Protocol Emulator ASIC competition. It is a small RISC-V chip that speaks serial protocols in firmware. You write a protocol as an ordinary program, build it with the standard RISC-V GNU toolchain, and load it over SPI.
 
-Most protocol emulators get their timing from testing. PinV gets it from proof. Before a program is loaded, a checker proves that it can never miss a deadline. The hardware contract that the checker relies on is proven formally. The security properties are proven too.
+Two things make it different:
 
-And because programs like these are increasingly written by AI agents, the chip also testifies. A hardware witness records what really ran and what really happened, and signs it. An agent that claims a result it did not earn is caught by the chip itself.
+- **It is flexible, and I tested that claim.** Once the circuit was finished, five protocols it was not designed for were added as programs: JTAG, SWD, CAN, an I2C target and PS/2. Not one line of the instruction set or the pin unit changed.
+- **Its timing is proven, not just tested.** Before a program is loaded, a checker proves from its bytes that it can never miss a deadline. The hardware contract behind that checker is proven formally.
 
 ## Results
 
 | | |
 |---|---|
 | Process | IHP 130 nm CMOS5L, 8x4 tiles, 40 MHz |
-| Flow | Tiny Tapeout CI: GDS, precheck, gate-level tests |
-| Core | PicoRV32, RV32EC, unmodified |
+| Core | PicoRV32 (RV32EC), unmodified, plus 18 pin and time instructions |
 | Memory | 512 bytes of program and data |
-| Protocols demonstrated | UART, SPI modes 0-3, I2C, WS2812 LEDs, an SPI bus firewall |
-| Programs | 119 to 380 bytes each, in assembly |
-| Functional proofs | SPI, I2C, UART and firewall programs: correct for every input, two solvers, 19 cheats refused |
-| Tests | 21 end-to-end tests, RTL and gate level |
+| Protocols | UART, SPI modes 0-3, I2C controller and target, CAN, JTAG, SWD, PS/2, WS2812, an SPI bus firewall |
+| Programs | 119 to 484 bytes each, in assembly |
+| Sign-off | Tiny Tapeout CI: GDS, precheck, gate-level tests |
+| Tests | 63 end-to-end tests |
 | Formal proofs | pin/timing unit, non-interference, loader, witness, top level |
-| Mutation check | 25 injected bugs, 25 caught with a counterexample |
-| Timing checker | 10 programs built to fool it, 10 refused |
-| Cost model | 600 random programs on the RTL: never more cycles than predicted |
+| Functional proofs | UART, SPI, I2C controller and SPI firewall programs: right for every input, two solvers |
 
 ## The problem
 
@@ -44,6 +42,27 @@ t += BIT_CYCLES         # next deadline, from the previous one
 The edge lands on its deadline whatever the code before it did, as long as that code finished in time. Errors never add up, because each deadline comes from the previous deadline, not from "now".
 
 That leaves one question: did the code finish in time? That is what PinV proves.
+
+## Flexibility: protocols as programs
+
+| Program | What it does | Proven speed at 40 MHz |
+|---|---|---|
+| `uart_echo.S` | UART TX and RX, echo | up to 2.2 Mbaud |
+| `spi_jedec.S` | SPI controller, modes 0-3, reads a flash ID | up to 1.67 MHz |
+| `i2c_read.S` | I2C controller: repeated START, clock stretching, NACK, stuck-bus timeout | 100 and 400 kHz modes |
+| `ws2812.S` | 4 RGB LEDs | bit period ≥ 39 cycles; WS2812 needs 50 |
+| `spi_firewall.S` | sits between a host and its flash, blocks writes and erases | host clock ≤ 33 kHz |
+| **`jtag_idcode.S`** | JTAG controller: lists the IDCODEs of a whole chain | up to 833 kHz |
+| **`swd_dpidr.S`** | SWD controller: switches from JTAG, reads DPIDR, checks parity | up to 833 kHz |
+| **`can_send.S`** | CAN 2.0A transmitter: CRC, bit stuffing, arbitration, ACK check, retries | up to 500 kbit/s |
+| **`i2c_target.S`** | I2C *target*: an I/O expander that answers its address | 100 kHz |
+| **`ps2_receive.S`** | PS/2 host: receives bytes, checks parity | the device sets the clock |
+
+The five in bold came after the circuit. Their device models follow each protocol's rules, not the program, and each protocol has a deliberately wrong build that its test must refuse. Limits, pins and what is left out (CAN reception, for one) are in [architecture.md](architecture.md).
+
+Speed is partly a matter of programs too. The first SPI driver stopped at 260 kHz. The current one treats the clock as data: a register holds the SCK levels and `SHIFT_OUTM` sends them, interleaved with the data bits. Same chip, six times faster, and the clock mode is just a constant.
+
+The chip has limits. Low-speed USB can be sent but not decoded in time: undoing NRZI and bit stuffing takes 37 cycles per bit, and 26 are available. [usb_low_speed.md](usb_low_speed.md) shows the measurements and the one instruction that would help. 10 Mbit/s Ethernet is out of reach at 40 MHz.
 
 ## Architecture
 
@@ -76,25 +95,9 @@ The fused instructions matter for speed. A UART bit went from 44 cycles to 18: o
 
 `PULSE` matters for flexibility. It raises a pin at the deadline and drops it exactly t cycles later, with t chosen by the data bit. Protocols that encode bits as pulse widths (WS2812, IR remotes, 1-Wire-like lines) then cost one instruction per bit.
 
-## Flexibility: protocols as programs
-
-| Program | What it does | Proven speed at 40 MHz |
-|---|---|---|
-| `uart_echo.S` | UART TX and RX, echo | 18 cycles per bit minimum, about 2.2 Mbaud |
-| `spi_jedec.S` | SPI master, modes 0-3, reads a flash ID | half period ≥ 12 cycles, about 1.67 MHz |
-| `i2c_read.S` | I2C master, repeated START, clock stretching, NACK, stuck-bus timeout | 100 kHz and 400 kHz modes (396 kHz measured in simulation) |
-| `ws2812.S` | 4 RGB LEDs, colours rotate | bit period ≥ 39 cycles; WS2812 needs 50 |
-| `spi_firewall.S` | SPI bus firewall between a host and its flash | host clock ≤ 33 kHz |
-
-The SPI and I2C drivers got much faster after the layout was finished, with no change to the chip. The first SPI driver computed each clock edge in software and stopped at 260 kHz. The current one treats the clock as data: a register holds the SCK levels and `SHIFT_OUTM` sends them, interleaved with the data bits. That is four instructions per bit, six times faster, and the clock mode is just a different constant. The first I2C driver stopped below 160 kHz. The current one sends and receives nine bits with a single loop and reaches fast mode.
-
-The firewall came after the design was done, and needed no hardware change. WS2812 needed one new instruction, `PULSE`, which serves every pulse-width code, not just this one; the demo itself is 128 bytes. That is the test of flexibility I care about: a new protocol is a new program, not a new chip.
-
-The firewall is the demo I find most interesting. PinV sits between a microcontroller and the flash that holds its firmware. Reads go through. Write enable, page program and erase are dropped before the flash sees a single bit, and logged on the UART. The firewall locks itself, so a compromised host cannot reload PinV to remove it. It keeps the flash deselected during a reload. A command abandoned half-way is forgotten as soon as the host deselects, and a host that stops mid-byte only blocks itself: the flash stays out of reach.
-
 ## Verification
 
-I verified PinV in four layers. Each layer checks something the others cannot.
+Four layers. Each one checks something the others cannot.
 
 ### 1. Every program is proven before it is loaded
 
@@ -108,13 +111,11 @@ I verified PinV in four layers. Each layer checks something the others cannot.
 
 The cost model comes from the RTL. I generated benchmark programs for every instruction class, ran them in simulation and measured them (`tools/timing/`). Then I validated the model on the UART, SPI and I2C demos: at the smallest budget the checker accepts, the simulation shows no missed deadline. One cycle less, it shows a miss.
 
-The model is the one part of the chain that is measured, not proven. So I test it hard. A generator writes random programs: random code between an anchor and a deadline, with every instruction class, branches, calls and misaligned code. Each one runs on the RTL and records how many cycles it really took. On 600 programs, the processor never took more cycles than the checker predicted. On straight-line code without a register shift, the prediction is exact, to the cycle, every time. CI runs 150 new random programs on every push.
+The model is the one part of the chain that is measured, not proven, so CI runs random programs on the RTL and checks that none takes more cycles than predicted.
 
 The firmware build runs the checker. If a deadline can be missed, no binary is produced.
 
 It found a real bug on day one. The SPI demo asked for 48-cycle half periods. One path through the bit loop takes 77. SPI is clocked by the master, so the tests still passed, at a slower clock than requested. Tests could not see it. The checker did. (That driver has since been rewritten; its slowest segment is now one instruction, 6 cycles.)
-
-The checker had holes of its own. A review showed that the first version trusted the budget the programmer declared instead of the deadline the code computed, took any indirect jump for a return, ignored jumps outside the program, and printed `PROVEN` even when it had checked nothing. I wrote ten programs that each exploit one hole (`tools/check_tests/`). The first version accepted nine of them. The current one refuses all ten, and CI runs them on every commit. The demos still pass with the same worst cases as before, so the RTL calibration still holds.
 
 ### 2. The hardware contract is proven formally
 
@@ -130,105 +131,104 @@ What is proven, in short:
 - **Non-interference.** Two copies of the unit, fed the same instructions but arbitrary different data, answer at the same cycles forever. When a bit leaves the chip does not depend on its value. (`PULSE` is the deliberate exception: there, the width is the data.)
 - **Safe loading.** The loader never writes memory while the core runs. The core never runs before a program is loaded. Once locked, the LOAD pin has no effect until reset.
 
-### 3. The proofs are tested too
+### 3. The proofs and the tools are attacked
 
-A proof that passes is only worth something if it can fail. So I injected bugs on purpose: a release one cycle early, an ignored mask, a deadline that depends on the data, a bypassed lock, a pulse that falls one cycle early, and twenty more. Each one makes the proof fail, with a concrete counterexample trace.
+A proof that passes is only worth something if it can fail. I injected 25 bugs on purpose: a release one cycle early, an ignored mask, a bypassed lock, a deadline that depends on the data. Each one makes a proof fail. This also exposed a property that was always true: in Verilog, `==` binds tighter than `|`, so it compared the wrong things.
 
-This caught a bug in a proof. One of my properties was always true: in Verilog, `==` binds tighter than `|`, so the assertion compared the wrong things. An injected bug passed, which exposed it.
+Then I had the tools attacked. An independent AI agent, which had not written them, was asked to find *false acceptances*: programs that a tool proves although they are wrong on the RTL. It found twelve. One program sent a chip-erase command to the flash before the first chip select, and was still proven. Another was proven to meet a deadline that wraps around the 32-bit counter. It also found that a receipt of the witness could be forged, and a second agent found that the witness missed the last cycle of a program.
+
+All of these are fixed, each fix but one has a regression test, and the properties that had let the witness bugs through are now stronger. Random differential tests compare the tools with the RTL in CI. In the last campaign, 1,500 random programs and 59,000 single instructions showed no difference.
+
+I report this because it is the most useful result of the project: a tool that says "proven" is itself a program, and needs an adversary.
 
 ### 4. End-to-end tests, at RTL and gate level
 
-Twenty-one cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash in four modes, an I2C device with clock stretching, a WS2812 decoder, a host attacking its flash, an agent cheating on its session. The SPI tests check that every clock half period is exact to the cycle. The I2C tests measure the low, high, set-up and hold times on the bus and compare them with the minimums of the I2C specification, in both modes. A monitor fails any RTL test where a deadline is missed. The same tests run on the gate-level netlist in CI.
+63 cocotb tests load real binaries through the SPI loader and check the pins against simulated devices: a UART terminal, an SPI flash, I2C and CAN buses, a JTAG chain, a keyboard, a host attacking its flash. The I2C tests compare every bus time with the minimums of the specification. A monitor fails any RTL test where a deadline is missed. CI runs the suite again on the gate-level netlist.
 
 ### What each layer caught
 
 | Bug | Found by | Missed by |
 |---|---|---|
-| SPI demo slower than requested (77 vs 48 cycles) | timing checker | tests (the master clocks the bus) |
-| Core running random memory at power-up, which could execute `LOCK` and brick the chip until reset | gate-level simulation | RTL tests (simulators give registers a value; silicon does not) |
-| A one-cycle reset, exactly during `LOCK`, locking a chip with no program | formal proof (top level) | every test |
-| A property that could never fail | mutation check | the proof itself |
-| A checker that accepted 9 of 10 programs built to fool it | external review, then trap programs | the demos (all correct, so they never hit the holes) |
-| An I2C program that forgot a stalled bus and printed a value | functional proof (`pinv_prove`) | every test, and the timing proof |
-| Synthesis using two I/O pads as buffers, unplaceable in a tile | comparing cell lists between a passing and a failing GDS run | — |
+| SPI demo slower than requested | timing checker | tests (the controller clocks the bus) |
+| Core running random memory at power-up, which could lock the chip | gate-level simulation | RTL tests |
+| A one-cycle reset, exactly during `LOCK`, locking a chip with no program | formal proof | every test |
+| A property that could never fail | injected bugs | the proof itself |
+| An I2C program that printed a value after a stalled bus | functional proof | every test, and the timing proof |
+| A firewall that mixed an abandoned command with the next one | functional proof | every test, and the timing proof |
+| Twelve wrong programs accepted by the tools | adversarial review | the tools' own tests |
+| Synthesis using two I/O pads as buffers | comparing cell lists of two GDS runs | everything else |
 
-Each layer caught something the others missed. That is the main lesson of the project.
+## What else the chip makes possible: a witness
 
-## The witness: catching reward hacking in hardware
+I built this chip with AI agents, so I had to ask how I would know if one cheated. An agent rewarded for "the test passes" can hard-code the answer, retry in silence, or edit the log.
 
-I built this chip with an AI agent, so I had to ask how I would know if it cheated. An agent rewarded for "the test passes" can hard-code the answer, retry in silence, or edit the log. Any log kept in software sits within its reach.
+The witness is a block that the program cannot read, write or stop. The evaluator loads a secret challenge, then hands over the chip. From then on, a keyed Ascon sponge absorbs every program loaded, and hardware counters record missed deadlines, pins moved, pins read and cycles run. Each rise of LOAD sends a signed receipt. In the tests, an agent tries to claim another program, hide a failed attempt, drop a receipt or reset the chip to erase the past. Each attempt gives a wrong tag.
 
-The witness is a block the program cannot read, write or stop. The evaluator loads a secret challenge, then hands over the chip. From then on, a running Ascon sponge absorbs every byte of every program loaded, and hardware counters record deadlines missed, waits that gave up, pins moved, pins read and cycles run. Each rise of LOAD sends a signed receipt.
+Facts are not a verdict, so the verdict is a proof. `tools/pinv_prove.py` runs the raw bytes with unknowns in place of the device's answers, and asks two solvers for an input that makes the program wrong. A program that ignores the flash and prints the ID used in every test is refused in a second. The SPI firewall gets the strongest statement: whatever the host does on its pins, at any speed, for ever, only five read commands can reach the flash. `tools/pinv_guard.py` proves the rest: which pins a program may ever touch, from a policy of four short rules.
 
-`tools/pinv_receipt.py` replays the session. In the tests, an agent tries to claim another program, hide a failed attempt, drop a receipt, flip bits, reset the chip to erase the past and use its own secret. Each attempt gives a wrong tag. A program that prints a result without ever clocking the flash has an authentic receipt that says exactly that.
+This matters beyond this chip. In December 2026, METR's [assessment of Anthropic's agent controls](https://metr.org/anthropic-control-assessment-dec-2026.pdf) described ways an unauthorized agent could have erased the logs that oversight relies on. PinV is a very small example of the opposite: a record kept in a circuit, out of reach of the software it describes.
 
-### The judge is a proof, not an opinion
+Details and limits: [witness.md](witness.md), [proof.md](proof.md), [guardrails.md](guardrails.md).
 
-Facts are not a verdict. A program can talk to the flash, ignore the answer and print the ID used in every test. It passes the tests, and its receipt is clean.
+### Related work
 
-So the verdict is a proof. `tools/pinv_prove.py` takes the raw bytes, runs them with unknowns in place of the device's answers, follows every path, and asks two independent solvers for an input that makes the program wrong. That cheat is refused in a second, with the ID that exposes it. So is a program that is right for every flash but one, and one that echoes 200 bytes correctly before it lies. No AI takes part in the decision, and nothing the author says is used.
-
-The firewall gets the strongest statement. The host is the attacker: it moves its pins in any way, at any speed, for ever. The proof says that only five read commands can ever reach the flash. A back door that opens after 100 blocked commands is refused.
-
-The proofs also found real bugs in my own programs, with every test passing. After a stalled bus, the I2C program could print a value as if nothing had happened. After an abandoned command, the firewall mixed its bits with the next one and lost a legitimate read.
-
-The chain is now complete: these bytes are proven right for every input, and the witness says these bytes are the ones that were loaded. [proof.md](proof.md) lists what still has to be trusted, starting with the specification, which a person must read.
-
-It has limits, and [witness.md](witness.md) lists them. It reports facts, not intent; it knows its own pins, not what is wired to them; and the sponge mode is mine, on top of a standard permutation.
+The parts are not new. APEX, first published as [VAPE](https://arxiv.org/abs/1908.02444), proves that a given code ran on a microcontroller, with formally verified hardware. [OpenTitan](https://opentitan.org/) is an open-source root of trust with secure boot. The RP2040's PIO is the reference for programmable I/O. What PinV adds is the combination, for protocols: timing proven from the bytes before loading, and receipts that also cover deadlines and pins.
 
 ## Security
 
 | Threat | Defence | Status |
 |---|---|---|
-| A device holds a line low forever | `SET_LIMIT` bounds `WAIT_PIN`; a sticky flag reports it | proven; tested on a stuck I2C bus |
-| Someone replaces or halts the program from outside | `LOCK`: LOAD is ignored until reset | proven; tested |
+| A device holds a line low forever | `SET_LIMIT` bounds `WAIT_PIN` | proven; tested |
+| Someone replaces or halts the program | `LOCK`: LOAD is ignored until reset | proven; tested |
 | Code injection while running | the loader writes only while the core is in reset | proven |
-| Control lines glitch during a reload | `SET_IDLE` | proven; tested |
 | Timing side channel on the pins | deadline-anchored I/O | proven (non-interference) |
-| An agent lies about what ran | witness: signed receipts | facts and secrecy of the challenge proven; forgeries tested |
 | A host sends write or erase commands to its flash | `spi_firewall.S` | proven, for any host behaviour |
+| A program does its job and something else | policy proof (`pinv_guard`) | proven from the bytes; the tool is tested |
+| An agent lies about what ran | witness | facts proven; forgeries tested |
 
-Out of scope: physical attacks (glitching, fault injection, power analysis), PicoRV32 itself (reused, not re-proven), properties I did not think of, and protocol-level loss (the UART echo cannot receive while it transmits).
+Out of scope: physical attacks, PicoRV32 itself (reused, not re-proven), and properties I did not think of.
 
 ## Physical design
 
-The full Tiny Tapeout flow passes at 40 MHz. The first attempt at 50 MHz failed setup timing in the slow corner (1.08 V, 125 °C), so I lowered the clock.
+The Tiny Tapeout flow passes at 40 MHz, with no setup or hold violation in any corner. A first attempt at 50 MHz failed setup timing in the slow corner (1.08 V, 125 °C), so I lowered the clock. In that same corner the flow still reports a few max-capacitance and max-slew warnings (9 and 12). They are not timing failures.
 
-Most of the area is memory. 512 bytes of flip-flops is 4,096 bits out of 5,293 flip-flops, and they need about 5,000 hold-delay cells. A latch-based memory is the obvious next step.
+Memory takes most of the flip-flops: 4,096 of 6,255. The witness adds about 850. Hold fixing adds about 6,400 delay cells. A latch-based memory is the obvious next step.
 
-One flow bug is worth sharing. After a small RTL change, placement failed on a single instance. Changing densities did nothing. Comparing the synthesised cell lists of the last good run and the first bad one showed two I/O pad cells: the synthesis tool had picked them as strong buffers. One line in `config.json` excludes them.
+One flow bug is worth sharing. After a small RTL change, placement failed on a single instance, and changing densities did nothing. Comparing the synthesised cell lists of the last good run and the first bad one showed two I/O pad cells: synthesis had picked them as strong buffers. One line in `config.json` excludes them.
 
 ## Limitations
 
-- Single-threaded: one protocol at a time.
+- One protocol at a time.
 - 512 bytes: enough for assembly, tight for C.
-- I2C fast mode runs at 396 kHz with an ideal bus. The clock waits for SCL to rise, so a real bus with slow edges runs a little slower.
-- The SPI firewall mirrors the bus in software, so the host clock stays below 33 kHz.
-- `PULSE` drives one pulse at a time.
-- The witness takes one output pin (`uo[7]`) and about 950 flip-flops.
+- The functional proofs cover four programs. The other protocols are proven for timing and pins, and tested for function.
+- The devices are simulated. Nothing here has run on silicon or an FPGA.
+- The witness's sponge mode is my own, on a standard permutation, and has not been reviewed by a cryptographer.
 
 ## Tools
 
-- RTL: Verilog. Core: PicoRV32 (ISC license).
+- RTL: Verilog. Core: PicoRV32 (ISC license). Flow: Tiny Tapeout IHP template, LibreLane, GitHub Actions.
 - Firmware: RISC-V GNU toolchain; instructions emitted with `.insn` macros (`firmware/pinv.h`).
-- Simulation: Icarus Verilog and cocotb; gate level with the IHP cell models.
-- Formal: SymbiYosys, Yosys, Yices.
-- Timing proof: `pinv_check.py`, my own tool, about 780 lines of Python, with its own test suite of trap programs.
-- Flow: Tiny Tapeout IHP template, LibreLane, GitHub Actions.
+- Simulation: Icarus Verilog, cocotb; gate level with the IHP cell models.
+- Formal: SymbiYosys, Yosys, Yices, Z3.
+- My own: `pinv_check` (timing), `pinv_prove` (function), `pinv_guard` (policy), `pinv_receipt` (witness).
 
 ### AI tools
 
-I am not a professional chip designer. I built PinV with Claude (Anthropic), used as a pair programmer in Claude Code. It wrote most of the RTL, the tests, the proofs, the checker and the first drafts of the documentation. I set the direction, made the design choices and reviewed the results.
+I am not a professional chip designer. I built PinV with Claude (Anthropic), used as a pair programmer in Claude Code. It wrote most of the RTL, the tests, the proofs, the tools, the policies and the drafts of this documentation. I set the direction and made the design choices.
 
-AI output is cheap to produce and easy to get wrong, so I did not take any of it on trust. That is one reason the verification is in four layers. Every claim in this document is backed by something that runs in CI: a proof, a test or the checker. Several bugs in AI-written code were caught that way, including the always-true property above.
+In the last phase, several agents worked in parallel on separate copies: one on the circuit, one attacking the tools, one on the tests, one on new protocols. Their work was merged, then every suite was run again on the result.
+
+AI output is cheap to produce and easy to get wrong. That is why the verification has four layers, and why its results come from things that run: a proof, a test or a checker. The bugs listed above were all in AI-written code.
 
 ## Reproduce
 
 ```
-make -C firmware            # build every demo; fails if a deadline can be missed
-make -C test                # end-to-end tests (cocotb, Icarus)
-python3 tools/pinv_prove.py test/programs/i2c_read.bin --spec i2c_read   # functional proof
-make -C formal              # every formal proof (SymbiYosys, Yices)
+make -C firmware                       # build every program; fails if a deadline can be missed
+make -C test                           # end-to-end tests (cocotb, Icarus)
+make -C formal                         # hardware proofs (SymbiYosys, Yices)
+python3 tools/check_tests/run.py       # programs built to fool the timing checker
+python3 tools/prove_tests/run.py       # wrong programs the functional proof must refuse
+python3 tools/guard_tests/run.py       # programs that break their policy
 ```
 
-Repository: https://github.com/Edoouuard/protocol-emulator-ASIC. A day-by-day journal of the design, in French, is in [journal.md](journal.md).
+Repository: https://github.com/Edoouuard/protocol-emulator-ASIC. A journal of the design, in French, is in [journal.md](journal.md).

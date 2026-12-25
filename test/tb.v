@@ -28,8 +28,18 @@ module tb ();
   // the simulated device (sda_dev_low / scl_dev_low) pulls it low.
   reg sda_dev_low = 1'b0;
   reg scl_dev_low = 1'b0;
-  wire sda_bus = ~((uio_oe[0] & ~uio_out[0]) | sda_dev_low);
-  wire scl_bus = ~((uio_oe[1] & ~uio_out[1]) | scl_dev_low);
+  wire sda_low = ((uio_oe[0] & ~uio_out[0]) | sda_dev_low) === 1'b1;
+  wire scl_low = ((uio_oe[1] & ~uio_out[1]) | scl_dev_low) === 1'b1;
+  // Slow edges: a released line is only seen high after i2c_rise cycles, as
+  // when the pull-up has to charge the bus. 0 = ideal bus.
+  reg [7:0] i2c_rise = 8'd0;
+  reg [7:0] sda_up = 8'hFF, scl_up = 8'hFF;   // cycles since the line was released
+  always @(posedge clk) begin
+    sda_up <= sda_low ? 8'd0 : sda_up + {7'd0, ~&sda_up};
+    scl_up <= scl_low ? 8'd0 : scl_up + {7'd0, ~&scl_up};
+  end
+  wire sda_bus = ~sda_low & (sda_up >= i2c_rise);
+  wire scl_bus = ~scl_low & (scl_up >= i2c_rise);
   wire [7:0] uio_in_bus = {uio_in[7:2], scl_bus, sda_bus};
 
   // Replace tt_um_edoouuard_protoemu with your module name:
@@ -43,5 +53,18 @@ module tb ();
       .clk    (clk),      // clock
       .rst_n  (rst_n)     // not reset
   );
+
+  // An output that is X or Z after the reset would be skipped by the recorders
+  // of test.py: count those cycles here (checked by test_outputs_always_known).
+  reg [3:0]  reset_age = 4'd0;
+  reg [31:0] checked_cycles = 32'd0, unknown_cycles = 32'd0;
+  always @(posedge clk) begin
+    if (rst_n !== 1'b0) begin
+      if (&reset_age) begin
+        checked_cycles <= checked_cycles + 32'd1;
+        if (^{uo_out, uio_out, uio_oe} === 1'bx) unknown_cycles <= unknown_cycles + 32'd1;
+      end
+    end else if (!(&reset_age)) reset_age <= reset_age + 4'd1;
+  end
 
 endmodule

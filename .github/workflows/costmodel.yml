@@ -19,6 +19,12 @@ jobs:
         run: pip install -r test/requirements.txt z3-solver
       - name: The processor model of pinv_prove gives the same results as the chip
         run: python3 tools/timing/fuzz_isa.py --count 1000 --seed ${{ github.run_number }}
+      - name: Every instruction does on the chip what pinv_guard and pinv_prove think
+        run: python3 tools/guard_tests/fuzz_step.py --count 20000 --seed ${{ github.run_number }}
+      - name: Programs accepted by pinv_guard do nothing that it did not foresee
+        run: python3 tools/guard_tests/fuzz_guard.py --count 500 --seed ${{ github.run_number }}
+      - name: Programs with proven timing miss no deadline
+        run: python3 tools/timing/fuzz_deadline.py --count 200 --seed ${{ github.run_number }}
       - name: Generate random programs (seed = run number)
         run: python3 tools/timing/fuzz_cost.py gen /tmp/fuzz --count 150 --seed ${{ github.run_number }}
       - name: Run them on the RTL
